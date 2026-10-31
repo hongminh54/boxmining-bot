@@ -574,3 +574,5 @@
 /node_modules/.pnpm/undici@6.28.0/node_modules/undici/types/README.md
 /node_modules/.pnpm/vec3@0.1.10/node_modules/vec3/
 /node_modules/.pnpm/xxhash-wasm@0.4.2/node_modules/xxhash-wasm/
+config.json
+logs
