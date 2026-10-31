@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { MiningBot, MiningManager } from '../src/botManager.js'
+import { MiningBot, MiningManager, effectiveFlow } from '../src/botManager.js'
 import { redactSecrets } from '../src/secrets.js'
 
 function miningFixture () {
@@ -83,6 +83,78 @@ test('removing first account preserves second account secret and flow by usernam
   manager.saveConfig({ accounts: [{ username: 'second', password: '***' }] })
   assert.equal(manager.config.accounts[0].password, 'two')
   assert.equal(manager.config.accounts[0].flow.warpSlot, 20)
+})
+
+test('autoCheckAura inherits global setting and account override wins', () => {
+  assert.equal(effectiveFlow({}, {}).autoCheckAura, undefined)
+  assert.equal(effectiveFlow({}, { autoCheckAura: false }).autoCheckAura, false)
+  assert.equal(effectiveFlow({ autoCheckAura: true }, { autoCheckAura: false }).autoCheckAura, true)
+  assert.equal(effectiveFlow({ autoCheckAura: false }, { autoCheckAura: true }).autoCheckAura, false)
+})
+
+test('flow skips aura step when an account disables autoCheckAura', async () => {
+  const chats = []
+  const logs = []
+  let aborted = ''
+  const instance = Object.assign(Object.create(MiningBot.prototype), {
+    bot: {
+      entity: { position: { clone: () => ({ distanceTo: () => 0 }) } },
+      setQuickBarSlot () {},
+      heldItem: { name: 'netherite_shovel' }
+    },
+    flow: {
+      autoCheckAura: false,
+      loginCommands: [],
+      serverCommand: '/boxmining',
+      commandDelayMs: 1,
+      settleDelayMs: 1,
+      hotbarSlot: 0,
+      requiredTool: 'netherite_shovel',
+      warpCommand: '/warps',
+      warpSlot: 16
+    },
+    flowGeneration: 0,
+    flowRunning: false,
+    dailyActive: false,
+    manualMiningStop: false,
+    manager: { emit () {} },
+    log: (message) => logs.push(message),
+    emitState () {},
+    isBotValid: () => true,
+    safeChat: async (command) => chats.push(command),
+    waitForTeleportChange: async () => true,
+    waitForWindow: async () => false,
+    abortFlow: (_gen, reason) => { aborted = reason }
+  })
+  await instance.runFlow()
+  assert.ok(chats.includes('/boxmining'))
+  assert.ok(!chats.includes('/aura'), 'must not send /aura when disabled')
+  assert.match(logs.join('\n'), /aura-check skipped/)
+  assert.equal(instance.lastFlowStep, 'warp-gui')
+  assert.match(aborted, /GUI did not open/)
+})
+
+test('saveConfig keeps per-account autoCheckAura and other flow fields', () => {
+  const manager = Object.assign(Object.create(MiningManager.prototype), {
+    config: {
+      servers: [{ host: 'example', port: 25565 }],
+      flow: { autoCheckAura: true },
+      accounts: [
+        { username: 'noaura', password: 'one', flow: { warpSlot: 20, autoCheckAura: false } },
+        { username: 'inherit', password: 'two' }
+      ]
+    },
+    bots: new Map(), log () {}, getState () { return this.config }
+  })
+  manager.saveConfig({
+    accounts: [
+      { username: 'noaura', password: '***', flow: { autoCheckAura: false } },
+      { username: 'inherit', password: '***' }
+    ]
+  })
+  assert.equal(manager.config.accounts[0].flow.autoCheckAura, false)
+  assert.equal(manager.config.accounts[0].flow.warpSlot, 20)
+  assert.equal(manager.config.accounts[1].flow, undefined)
 })
 
 test('changed or removed account instances are stopped and removed', () => {

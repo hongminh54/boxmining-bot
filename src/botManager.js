@@ -281,6 +281,7 @@ class MiningBot {
       verifyTolerance: Number.isFinite(Number(this.flow?.verifyTolerance)) ? Number(this.flow.verifyTolerance) : null,
       nudgeTimeoutMs: Number.isFinite(Number.parseInt(this.flow?.nudgeTimeoutMs, 10)) ? Number.parseInt(this.flow.nudgeTimeoutMs, 10) : null,
       strict: isStrictTarget(this.flow),
+      autoCheckAura: this.flow?.autoCheckAura !== false,
       velocityEnabled: this.velocityEnabled,
       currentServer: this.servers[this.currentServerIndex]?.host ?? '',
       reconnectAttempts: this.reconnectAttempts,
@@ -623,24 +624,32 @@ class MiningBot {
       await sleep(settleDelay)
 
       if (!this.isBotValid(gen)) return
-      this.lastFlowStep = 'aura-check'
-      this.emitState()
-      const auraBot = this.bot
-      try {
-        const auraEnabled = await enableAura(auraBot, {
-          isValid: () => this.bot === auraBot && this.isBotValid(gen),
-          sendCommand: async (command) => {
-            const wait = 1000 - (Date.now() - this.lastChatAt)
-            if (wait > 0) await sleep(wait)
-            if (this.bot !== auraBot || !this.isBotValid(gen)) return
-            await this.safeChat(command, 0)
-          },
-          log: (message, level) => this.log(message, level)
-        })
-        if (!auraEnabled) return this.abortFlow(gen, 'Không thể bật aura')
-      } catch (error) {
-        if (!this.isBotValid(gen)) return
-        return this.abortFlow(gen, error.message)
+      // Account không có aura (hoặc server không hỗ trợ) có thể tắt bước này
+      // để flow không bị abort vì không mở được GUI / không thấy ender_eye.
+      if (cfg.autoCheckAura === false) {
+        this.lastFlowStep = 'aura-skipped'
+        this.log('aura-check skipped (autoCheckAura=false cho tài khoản này)')
+        this.emitState()
+      } else {
+        this.lastFlowStep = 'aura-check'
+        this.emitState()
+        const auraBot = this.bot
+        try {
+          const auraEnabled = await enableAura(auraBot, {
+            isValid: () => this.bot === auraBot && this.isBotValid(gen),
+            sendCommand: async (command) => {
+              const wait = 1000 - (Date.now() - this.lastChatAt)
+              if (wait > 0) await sleep(wait)
+              if (this.bot !== auraBot || !this.isBotValid(gen)) return
+              await this.safeChat(command, 0)
+            },
+            log: (message, level) => this.log(message, level)
+          })
+          if (!auraEnabled) return this.abortFlow(gen, 'Không thể bật aura')
+        } catch (error) {
+          if (!this.isBotValid(gen)) return
+          return this.abortFlow(gen, error.message)
+        }
       }
 
       if (!this.isBotValid(gen)) return
@@ -1771,6 +1780,7 @@ export class MiningManager extends EventEmitter {
         verifyTolerance: Number.isFinite(Number(accFlow.verifyTolerance)) ? Number(accFlow.verifyTolerance) : null,
         nudgeTimeoutMs: Number.isFinite(Number.parseInt(accFlow.nudgeTimeoutMs, 10)) ? Number.parseInt(accFlow.nudgeTimeoutMs, 10) : null,
         strict: isStrictTarget(accFlow),
+        autoCheckAura: accFlow.autoCheckAura !== false,
         velocityEnabled: this.config.velocity?.enabled !== false,
         currentServer: '',
         reconnectAttempts: 0,
@@ -2065,6 +2075,13 @@ export class MiningManager extends EventEmitter {
           } else if (typeof prevFlow.allowParkour === 'boolean') {
             cleaned.allowParkour = prevFlow.allowParkour
           }
+          // Tắt tự động check aura cho account không có aura: kế thừa global
+          // khi client không gửi, giữ giá trị cũ khi ô để trống.
+          if (typeof a.flow.autoCheckAura === 'boolean') {
+            cleaned.autoCheckAura = a.flow.autoCheckAura
+          } else if (typeof prevFlow.autoCheckAura === 'boolean') {
+            cleaned.autoCheckAura = prevFlow.autoCheckAura
+          }
           // Strict per-account (OnyxWard): verifyTolerance + nudgeTimeoutMs.
           // Giữ cũ khi client không gửi, để dashboard không làm mất config tay.
           if (nonEmpty(a.flow.verifyTolerance)) {
@@ -2163,6 +2180,9 @@ export class MiningManager extends EventEmitter {
         if (a.flow?.allowParkour !== undefined && typeof a.flow.allowParkour !== 'boolean') {
           problems.push(`accounts[${tag}].flow.allowParkour must be boolean`)
         }
+        if (a.flow?.autoCheckAura !== undefined && typeof a.flow.autoCheckAura !== 'boolean') {
+          problems.push(`accounts[${tag}].flow.autoCheckAura must be boolean`)
+        }
         const vt = a.flow?.verifyTolerance
         if (vt !== undefined && vt !== '' && !(Number(vt) > 0)) {
           problems.push(`accounts[${tag}].flow.verifyTolerance must be > 0`)
@@ -2179,6 +2199,9 @@ export class MiningManager extends EventEmitter {
     }
     if (cfg.flow?.allowParkour !== undefined && typeof cfg.flow.allowParkour !== 'boolean') {
       problems.push('flow.allowParkour must be boolean')
+    }
+    if (cfg.flow?.autoCheckAura !== undefined && typeof cfg.flow.autoCheckAura !== 'boolean') {
+      problems.push('flow.autoCheckAura must be boolean')
     }
     for (const k of ['commandDelayMs', 'settleDelayMs', 'guiOpenDelayMs', 'clickDelayMs']) {
       const v = cfg.flow?.[k]

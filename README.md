@@ -73,7 +73,7 @@ Xem file `config.json` đầy đủ để biết các field và giá trị mặc
 | **Boot** | Bắt đầu bot từ CLI hoặc dashboard |
 | **Connect + Spawn** | Kết nối server, đợi spawn character |
 | **Login + Vào map** | Gửi `/login` rồi `/boxmining`, chờ teleport |
-| **Aura** | Bật Hư Vô Luân (/aura), click ender_eye tại slot 13 |
+| **Aura** | Bật Hư Vô Luân (/aura), click ender_eye tại slot 13. Account không có aura đặt `flow.autoCheckAura: false` (riêng) để bỏ qua bước này |
 | **Chuẩn bị đào** | Chọn tool đúng (netherite_shovel/axe), mở GUI warps |
 | **Farm** | Di chuyển đến ô target, start automine |
 | **Daily** | Nhận daily (chỉ khi automine đang chạy) |
@@ -148,6 +148,7 @@ Hoặc qua `start-dashboard.bat`.
   "lookDownPitch": -1.56,
   "requiredTool": "netherite_shovel",
   "allowParkour": true,
+  "autoCheckAura": true,
   "moveTimeoutMs": 60000,
   "autoMineCommand": "/autoclick",
   "autoMineAltCommand": "/automine",
@@ -187,7 +188,7 @@ Hoặc qua `start-dashboard.bat`.
 |---|---|---|
 | Bot không vào server | Sai host/port | Kiểm tra config.json servers |
 | Lỗi timeout kết nối | Server đầy hoặc IP bị chặn | Thử server khác, tăng connectTimeoutMs |
-| Không bật được aura | Slot 13 không phải ender_eye | Kiểm tra inventory, config lookDownPitch |
+| Không bật được aura | Slot 13 không phải ender_eye | Kiểm tra inventory, config lookDownPitch. Account không có aura: tắt Auto aura (flow.autoCheckAura=false) |
 | Move thất bại (sai ô) | Bot lệch vị trí | Điều chỉnh targetRadius, kiểm tra tool trong hand |
 | Mining không confirm | Server không phản hồi | Kiểm tra autoMineCommand, thử alt command |
 | Daily không mở GUI | Không ở giữa automine | Chạy daily khi miningActive = true |

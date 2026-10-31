@@ -14,6 +14,7 @@ function actionKey (button) {
 }
 const flowSteps = {
   login: 'Đăng nhập', 'server-command': 'Vào BoxMining', 'aura-check': 'Bật aura',
+  'aura-skipped': 'Bỏ qua aura',
   'hotbar-check': 'Chọn công cụ', 'warp-gui': 'Chọn khu farm',
   'settle-after-warp': 'Chờ dịch chuyển', 'move-to-target': 'Đến vị trí farm',
   'look-down': 'Chỉnh hướng nhìn', 'start-mining': 'Bật farm', done: 'Đang vận hành',
@@ -64,7 +65,7 @@ function renderInspector () {
   const content = `<div class="inspector-status"><span class="badge ${badge}">${label}</span><span>${escapeHtml(bot.currentServer || 'Chưa kết nối')}</span></div>
     <div class="inspector-progress"><small>TIẾN TRÌNH HIỆN TẠI</small><h3>${escapeHtml(reconnectText(bot) || flowSteps[bot.lastFlowStep] || 'Sẵn sàng khởi chạy')}</h3></div>
     ${bot.lastError ? `<div class="bot-error"><strong>Lỗi gần nhất</strong><p>${escapeHtml(bot.lastError)}</p></div>` : ''}
-    <dl class="inspector-grid"><div><dt>Máu / Thức ăn</dt><dd>${escapeHtml(bot.health ?? '—')} / ${escapeHtml(bot.food ?? '—')}</dd></div><div><dt>Death / Reconnect</dt><dd>${bot.deathCount ?? 0} / ${bot.totalReconnects ?? 0}</dd></div><div><dt>Vị trí hiện tại</dt><dd>${escapeHtml(positionText(bot.position).replace('pos:', 'XYZ'))}</dd></div><div><dt>Vị trí đích</dt><dd>${escapeHtml(positionText(bot.target).replace('pos:', 'XYZ'))}</dd></div><div><dt>Warp / Bán kính</dt><dd>${escapeHtml(bot.warpSlot ?? '—')} / ${escapeHtml(bot.targetRadius ?? '—')}</dd></div><div><dt>Velocity / Chế độ</dt><dd>${bot.velocityEnabled ? 'ON' : 'OFF'} / ${bot.strict ? 'Strict' : 'Legacy'}</dd></div></dl>
+    <dl class="inspector-grid"><div><dt>Máu / Thức ăn</dt><dd>${escapeHtml(bot.health ?? '—')} / ${escapeHtml(bot.food ?? '—')}</dd></div><div><dt>Death / Reconnect</dt><dd>${bot.deathCount ?? 0} / ${bot.totalReconnects ?? 0}</dd></div><div><dt>Vị trí hiện tại</dt><dd>${escapeHtml(positionText(bot.position).replace('pos:', 'XYZ'))}</dd></div><div><dt>Vị trí đích</dt><dd>${escapeHtml(positionText(bot.target).replace('pos:', 'XYZ'))}</dd></div><div><dt>Warp / Bán kính</dt><dd>${escapeHtml(bot.warpSlot ?? '—')} / ${escapeHtml(bot.targetRadius ?? '—')}</dd></div><div><dt>Velocity / Chế độ</dt><dd>${bot.velocityEnabled ? 'ON' : 'OFF'} / ${bot.strict ? 'Strict' : 'Legacy'}</dd></div><div><dt>Aura</dt><dd>${bot.autoCheckAura === false ? 'Bỏ qua' : 'Tự động'}</dd></div></dl>
     <div class="inspector-actions"><button data-action="${bot.online || busy ? 'stop' : 'start'}" data-index="${id}" class="${bot.online || busy ? 'danger' : ''}">${bot.online || busy ? 'Dừng bot' : 'Khởi chạy bot'}</button><button class="secondary" data-action="console" data-index="${id}">Mở console</button><button class="secondary" data-action="daily" data-index="${id}" ${!bot.miningActive || bot.dailyActive ? 'disabled' : ''}>Nhận quà</button></div>
     <section class="inspector-section"><h3>Tin nhắn gần nhất</h3><p class="last-message">${escapeHtml(bot.lastMessage || 'Chưa có tin nhắn')}</p></section>
     <section class="inspector-section"><h3>Thao tác nâng cao</h3><p class="hint">Chạy lại flow trên kết nối hiện tại. Đặt vị trí đích sẽ thay đổi cấu hình farm của bot.</p><div class="inspector-actions"><button class="secondary" data-action="restart-flow" data-index="${id}" ${!bot.online || bot.flowRunning || bot.dailyActive ? 'disabled' : ''}>Chạy lại flow</button><button class="secondary" data-action="recalibrate" data-index="${id}" ${!bot.online ? 'disabled' : ''}>Đặt vị trí đích tại đây</button></div></section>`
@@ -354,6 +355,7 @@ function renderConfig (config) {
   $('lookPitch').value = config.flow?.lookDownPitch ?? -1.56
   $('requiredTool').value = config.flow?.requiredTool ?? 'netherite_shovel'
   $('allowParkour').value = String(config.flow?.allowParkour !== false)
+  $('autoCheckAura').value = String(config.flow?.autoCheckAura !== false)
   $('reconnectToggle').value = String(config.reconnect?.enabled !== false)
   $('reconnectDelay').value = config.reconnect?.delayMs ?? 15000
 
@@ -408,6 +410,7 @@ function renderAccounts (accounts, force = false) {
         <label>r <input class="acc-r" data-index="${escapeHtml(i)}" value="${fl.targetRadius ?? ''}" placeholder="global" type="number" step="0.1" min="0.1"></label>
         <label>tol <input class="acc-tol" data-index="${escapeHtml(i)}" value="${fl.verifyTolerance ?? ''}" placeholder="global" type="number" step="0.1" min="0.1" title="verifyTolerance: có giá trị = strict đúng block (vd 0.6 cho OnyxWard), để trống = legacy"></label>
         <label>Parkour <select class="acc-parkour" data-index="${escapeHtml(i)}"><option value="" ${fl.allowParkour == null ? 'selected' : ''}>global</option><option value="true" ${fl.allowParkour === true ? 'selected' : ''}>bật</option><option value="false" ${fl.allowParkour === false ? 'selected' : ''}>tắt</option></select></label>
+        <label title="Aura: tắt nếu tài khoản không có Hư Vô Luân, flow sẽ bỏ qua bước /aura">Auto aura <select class="acc-aura" data-index="${escapeHtml(i)}"><option value="" ${fl.autoCheckAura == null ? 'selected' : ''}>global</option><option value="true" ${fl.autoCheckAura === true ? 'selected' : ''}>bật</option><option value="false" ${fl.autoCheckAura === false ? 'selected' : ''}>tắt</option></select></label>
       </div></details>
     </div>
   `
@@ -431,6 +434,7 @@ function currentConfigPayload () {
     const r = val('.acc-r').trim()
     const tol = val('.acc-tol').trim()
     const parkour = val('.acc-parkour').trim()
+    const aura = val('.acc-aura').trim()
     const acc = {
       username: el.value.trim(),
       originalUsername: el.dataset.originalUsername,
@@ -438,7 +442,7 @@ function currentConfigPayload () {
       auth: 'offline'
     }
     // Chỉ gửi flow override khi user điền ≥1 ô, còn lại server giữ nguyên
-    if (warp !== '' || tool !== '' || x !== '' || y !== '' || z !== '' || r !== '' || tol !== '' || parkour !== '') {
+    if (warp !== '' || tool !== '' || x !== '' || y !== '' || z !== '' || r !== '' || tol !== '' || parkour !== '' || aura !== '') {
       acc.flow = {}
       if (warp !== '') acc.flow.warpSlot = Number(warp)
       if (tool !== '') acc.flow.requiredTool = tool
@@ -452,6 +456,7 @@ function currentConfigPayload () {
       if (r !== '') acc.flow.targetRadius = Number(r)
       if (tol !== '') acc.flow.verifyTolerance = Number(tol)
       if (parkour !== '') acc.flow.allowParkour = parkour === 'true'
+      if (aura !== '') acc.flow.autoCheckAura = aura === 'true'
     }
     if (document.querySelectorAll('.acc-reset')[i]?.checked) acc.flow = null
     accounts.push(acc)
@@ -474,7 +479,8 @@ function currentConfigPayload () {
       warpSlot: Number($('warpSlot').value),
       lookDownPitch: Number($('lookPitch').value),
       requiredTool: $('requiredTool').value.trim() || 'netherite_shovel',
-      allowParkour: $('allowParkour').value === 'true'
+      allowParkour: $('allowParkour').value === 'true',
+      autoCheckAura: $('autoCheckAura').value === 'true'
     },
     reconnect: {
       enabled: $('reconnectToggle').value === 'true',
