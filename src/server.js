@@ -18,10 +18,11 @@ const mimeTypes = {
   '.svg': 'image/svg+xml'
 }
 
-export async function createDashboardServer ({ rootDir = defaultRootDir, configPath = path.join(rootDir, 'config.json'), publicDir = path.join(rootDir, 'public'), port = 3000 } = {}) {
+export async function createDashboardServer ({ rootDir = defaultRootDir, configPath = path.join(rootDir, 'config.json'), publicDir = path.join(rootDir, 'public'), port = 3000, exitOnShutdown = false } = {}) {
   const manager = loadManagerFromRoot(rootDir, { configPath })
   const clients = new Set()
   let stateTimer = null
+  let shuttingDown = false
 
   function pushState () {
     if (stateTimer) return
@@ -110,6 +111,16 @@ export async function createDashboardServer ({ rootDir = defaultRootDir, configP
         return
       }
 
+      if (req.method === 'POST' && url.pathname === '/api/bot/start-range') {
+        const body = await readBody(req)
+        const count = Number(body.count ?? body.botCount)
+        const startIndex = Number(body.startIndex ?? body.from ?? 1)
+        if (!Number.isFinite(count) || count < 1) throw new Error('count must be >= 1')
+        if (!Number.isFinite(startIndex) || startIndex < 1) throw new Error('startIndex must be >= 1')
+        sendJson(res, 200, await manager.startRange(startIndex, count))
+        return
+      }
+
       if (req.method === 'POST' && url.pathname === '/api/bot/stop') {
         const body = await readBody(req)
         sendJson(res, 200, manager.stopBot(body.index))
@@ -157,6 +168,12 @@ export async function createDashboardServer ({ rootDir = defaultRootDir, configP
         return
       }
 
+      if (req.method === 'POST' && url.pathname === '/api/bot/target') {
+        const body = await readBody(req)
+        sendJson(res, 200, manager.setTargetPosition(body.index, body.position))
+        return
+      }
+
       if (req.method === 'POST' && url.pathname === '/api/discord/test') {
         sendJson(res, 200, await manager.testDiscord())
         return
@@ -176,6 +193,13 @@ export async function createDashboardServer ({ rootDir = defaultRootDir, configP
 
       if (req.method === 'POST' && url.pathname === '/api/config/reload') {
         sendJson(res, 200, manager.reloadConfig())
+        return
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/shutdown') {
+        // Trả lời trước rồi mới đóng để CLI không bị timeout.
+        sendJson(res, 200, { ok: true, message: 'shutting down' })
+        setTimeout(() => { void shutdown({ exit: exitOnShutdown }) }, 150)
         return
       }
 
@@ -204,20 +228,57 @@ export async function createDashboardServer ({ rootDir = defaultRootDir, configP
     })
   })
 
-  return { server, manager, port: server.address().port }
+  // Dừng êm: hủy bot, đóng SSE và server. exit=false để test/embed không
+  // làm thoát process; entrypoint bên dưới truyền exitOnShutdown=true.
+  async function shutdown ({ exit = false } = {}) {
+    if (shuttingDown) return
+    shuttingDown = true
+    if (stateTimer) {
+      clearTimeout(stateTimer)
+      stateTimer = null
+    }
+    manager.removeListener('state', pushState)
+    manager.removeListener('log', pushState)
+    try {
+      await manager.shutdown()
+    } catch (error) {
+      console.error(`[shutdown] manager shutdown failed: ${error?.message ?? error}`)
+    }
+    for (const client of clients) {
+      try { client.end() } catch {}
+    }
+    clients.clear()
+    await new Promise((resolve) => {
+      server.close(() => resolve())
+      try { server.closeAllConnections() } catch {}
+    })
+    if (exit) process.exit(0)
+  }
+
+  return { server, manager, port: server.address().port, shutdown }
 }
 
 if (process.env.BOXMINING_NO_AUTOSTART !== 'true') {
-  const runtime = await createDashboardServer({ port: Number(process.env.PORT) || 3000 })
+  const runtime = await createDashboardServer({
+    port: Number(process.env.PORT) || Number(process.env.BOXMINING_PORT) || 3000,
+    exitOnShutdown: true
+  })
 
-  async function shutdown () {
-    console.log('\nStopping dashboard and bots...')
-    await runtime.manager.shutdown()
-    // SSE là kết nối dài hạn; đóng chúng để server.close có thể hoàn tất.
-    runtime.server.closeAllConnections()
-    runtime.server.close(() => process.exit(0))
+  if (process.env.BOXMINING_AUTOSTART === 'true') {
+    const maxBots = runtime.manager.maxBots
+    const requested = Number.parseInt(process.env.BOT_COUNT ?? '', 10)
+    const requestedStart = Number.parseInt(process.env.BOT_START_INDEX ?? '', 10)
+    const count = Math.max(1, Math.min(Number.isFinite(requested) ? requested : maxBots, maxBots))
+    const startIndex = Math.max(1, Math.min(Number.isFinite(requestedStart) ? requestedStart : 1, maxBots))
+    console.log(`Auto-starting ${count} bot(s) from account ${startIndex}...`)
+    void runtime.manager.startRange(startIndex, count)
   }
 
-  process.on('SIGINT', shutdown)
-  process.on('SIGTERM', shutdown)
+  const onSignal = () => {
+    console.log('\nStopping dashboard and bots...')
+    void runtime.shutdown({ exit: true })
+  }
+
+  process.on('SIGINT', onSignal)
+  process.on('SIGTERM', onSignal)
 }

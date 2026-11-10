@@ -32,15 +32,18 @@ Bot có hệ thống recovery tự động: reconnect, reset flow, xử lý deat
 
 ## Cài đặt
 
+Yêu cầu Node.js 24 LTS hoặc 26 LTS và pnpm 12.15.0. Không dùng Node.js 25
+cho môi trường chạy vì nhánh này đã hết hỗ trợ.
+
 ```bash
 # Cài dependencies
 pnpm install
 
-# Chạy bot (headless mode)
-node src/index.js
-
-# Hoặc qua batch file
+# Chạy daemon + auto-start bot (khuyến nghị, điều khiển được bằng lệnh)
 start-bot.bat
+
+# Hoặc headless kiểu cũ, không có API điều khiển
+node src/index.js
 ```
 
 ## Cấu hình
@@ -112,9 +115,74 @@ Xem file `config.json` đầy đủ để biết các field và giá trị mặc
 
 ### File tùy chọn:
 
-- `start-bot.bat` - Chạy headless mode qua CMD
-- `start-dashboard.bat` - Chạy dashboard server
-- `stop-dashboard.bat` - Dừng dashboard
+- `start-bot.bat` - Start daemon (và auto-start bot), hoặc gửi lệnh điều khiển
+- `start-dashboard.bat` - Start daemon/dashboard (không auto-start bot)
+- `stop-dashboard.bat` - Dừng daemon êm (graceful), `--force` nếu cần kill cứng
+
+## Điều khiển bằng lệnh (CLI)
+
+Không cần mở web. Chạy một lần `start-bot.bat` để mở **daemon** (process luôn chạy,
+vừa giữ bot vừa mở API nội bộ `127.0.0.1:3000`). Sau đó mở CMD/PowerShell khác và
+gõ lệnh:
+
+```bat
+start-bot.bat status
+start-bot.bat start 1
+start-bot.bat daily OnyxWard
+start-bot.bat send OnyxWard /bal
+start-bot.bat logs -f
+start-bot.bat shutdown
+```
+
+`start-bot.bat` không tham số vẫn giữ hành vi cũ: start daemon + 2 bot từ account 1.
+
+| Lệnh | Tác dụng |
+|---|---|
+| `status [bot\|all]` | Xem trạng thái, vị trí, target, lỗi |
+| `start <bot\|all\|1-3>` | Start bot |
+| `stop <bot\|all\|1-3>` | Stop bot |
+| `start-range <count> [from]` | Start nhiều bot, cách nhau 2s |
+| `flow <bot\|all>` | Chạy lại flow boxmining |
+| `daily <bot\|all>` | Nhận daily |
+| `recalibrate <bot>` | Lấy vị trí hiện tại làm target |
+| `target <bot\|all> <x> <y> <z>` | Đổi target (`all` = target global) |
+| `target <bot> here` | Giống recalibrate |
+| `send <bot> <lệnh...>` | Chat cho 1 bot |
+| `send-all <lệnh...>` | Chat cho tất cả bot |
+| `velocity on\|off` | Bật/tắt velocity lock |
+| `config get [path]` | Xem config (password/token đã mask) |
+| `config set <path> <value>` | Sửa config + reload bot đang chạy |
+| `config reload` | Nạp lại config từ đĩa |
+| `logs [bot\|all] [-n N] [-f]` | Xem log, `-f` theo dõi liên tục |
+| `chat <bot> [-n N]` | Xem chat gần đây |
+| `ping` | Kiểm tra daemon còn chạy |
+| `shutdown` | Dừng daemon + toàn bộ bot |
+
+Bot selector nhận số thứ tự (`1`), username (`OnyxWard`, không phân biệt hoa thường),
+khoảng (`1-3`) hoặc `all`.
+
+Ví dụ config:
+
+```bat
+start-bot.bat config set flow.moveTimeoutMs 90000
+start-bot.bat config set flow.moveStuckMs 8000
+start-bot.bat config set accounts.OnyxWard.flow.warpSlot 22
+start-bot.bat config set accounts.OnyxWard.flow.targetRadius 0.5
+```
+
+`config set` validate trước khi ghi, reload daemon ngay, và tự rollback nếu reload lỗi.
+Password/webhook/token không bao giờ được in ra console.
+
+Đổi port: `start-bot.bat --port 3001` (khi start daemon) và
+`start-bot.bat status --port 3001` (khi gửi lệnh). Hoặc đặt biến môi trường
+`BOXMINING_PORT=3001`.
+
+Tương thích cũ vẫn giữ nguyên:
+
+```bat
+start-bot.bat 1      # 1 bot, từ account 1
+start-bot.bat 1 2    # 1 bot, từ account 2 (OnyxWard)
+```
 
 ## Dashboard
 
@@ -150,6 +218,7 @@ Hoặc qua `start-dashboard.bat`.
   "allowParkour": true,
   "autoCheckAura": true,
   "moveTimeoutMs": 60000,
+  "moveStuckMs": 6000,
   "autoMineCommand": "/autoclick",
   "autoMineAltCommand": "/automine",
   "commandDelayMs": 2500,

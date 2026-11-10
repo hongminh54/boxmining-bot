@@ -1,5 +1,5 @@
 @echo off
-setlocal
+setlocal EnableExtensions
 title BoxMining Bot - Dashboard
 cd /d "%~dp0"
 
@@ -38,6 +38,19 @@ if not exist "node_modules" (
     )
 )
 
+rem Daemon da chay roi thi chi mo browser, khong start process thu 2.
+call node src/cli.js ping --port %DASHBOARD_PORT% --quiet
+if not errorlevel 1 (
+    echo ================================================================
+    echo   BoxMining Bot da chay san tren port %DASHBOARD_PORT%
+    echo   Dashboard : http://127.0.0.1:%DASHBOARD_PORT%
+    echo   Khong start them process moi.
+    echo ================================================================
+    if "%OPEN_BROWSER%"=="1" start "" "http://127.0.0.1:%DASHBOARD_PORT%"
+    pause
+    exit /b 0
+)
+
 echo ================================================================
 echo   BoxMining Bot - Dashboard
 echo   Dashboard : http://127.0.0.1:%DASHBOARD_PORT%
@@ -45,7 +58,8 @@ echo   Stop      : Ctrl+C twice, or stop-dashboard.bat %DASHBOARD_PORT%
 echo   Usage     : start-dashboard.bat        (port 3000)
 echo               start-dashboard.bat 3000   (custom port)
 echo   Note      : dashboard does not auto-start bots,
-echo               press Start / Start All on the web UI.
+echo               press Start / Start All on the web UI,
+echo               hoac dung start-bot.bat de dieu khien bang lenh.
 echo ================================================================
 
 if "%OPEN_BROWSER%"=="1" (

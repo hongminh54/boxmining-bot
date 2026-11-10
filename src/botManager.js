@@ -9,6 +9,7 @@ import { setProcessGuardLogger } from './processGuard.js'
 import { enableAura } from './aura.js'
 import { redactSecrets } from './secrets.js'
 import { writeConfigAtomic } from './configStore.js'
+import { sanitizeConfig, validateConfig } from './configSchema.js'
 
 const { pathfinder, Movements, goals } = pathfinderPkg
 
@@ -210,6 +211,7 @@ class MiningBot {
     this.flowGeneration = 0
     this._lookDownInterval = null
     this._lookLockTimer = null
+    this._activeMoveCancel = null
     this._nudging = false
     this.recoveryRunning = false
     this.lastChatAt = 0
@@ -355,6 +357,7 @@ class MiningBot {
     this.dailyActive = false
     this.stopRecoveryMonitor()
     this.flowGeneration++
+    this.cancelMovement('stopped')
     this.removeLookDownListeners()
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
     if (this.connectTimer) clearTimeout(this.connectTimer)
@@ -510,6 +513,8 @@ class MiningBot {
   }
 
   teardownBot () {
+    // Dừng mọi attempt moveToTarget còn treo trước khi gỡ listener.
+    this.cancelMovement('bot teardown')
     const old = this.bot
     if (!old) return
     try { unlockVelocity(old) } catch {}
@@ -569,6 +574,7 @@ class MiningBot {
     this.connectTimer = null
     this.stopRecoveryMonitor()
     this.removeLookDownListeners()
+    this.cancelMovement('flow reset')
     try { bot.pathfinder?.stop() } catch {}
     try { bot.clearControlStates() } catch {}
     this.log(`${step}: ${reason}; ngắt kết nối và chạy lại toàn bộ flow sau reconnect`, step === 'death-reconnect' ? 'warn' : 'error')
@@ -935,6 +941,14 @@ class MiningBot {
     return this.waitForTeleportChange(before, timeoutMs, null)
   }
 
+  cancelMovement (reason = 'cancelled') {
+    const cancel = this._activeMoveCancel
+    this._activeMoveCancel = null
+    if (cancel) {
+      try { cancel(reason) } catch {}
+    }
+  }
+
   async moveToTarget (gen = null) {
     const bot = this.bot
     if (!bot || bot._client?.ended || !bot.entity) return false
@@ -952,6 +966,9 @@ class MiningBot {
     bot.pathfinder.setMovements(this.buildMovements())
 
     const timeoutMs = positiveIntConfig(this.flow.moveTimeoutMs, 60000)
+    const stuckAfterMs = positiveIntConfig(this.flow.moveStuckMs, 6000)
+    // Poll đủ nhanh so với ngưỡng stuck (tối đa 1s như hành vi cũ).
+    const stuckPollMs = Math.min(1000, Math.max(25, Math.floor(stuckAfterMs / 2)))
     const deadline = Date.now() + timeoutMs
     const maxReplans = 2
     let reached = false
@@ -965,9 +982,24 @@ class MiningBot {
       let lastProgressAt = Date.now()
       let stuck = false
       let timedOut = false
-      let cancellationRequested = false
+      let stuckLogged = false
       let forcedMoveCount = 0
       let lastPathStatus = null
+      let abortReason = null
+      let abortResolve = null
+      const abortPromise = new Promise((resolve) => { abortResolve = resolve })
+      // Abort độc lập với event của mineflayer-pathfinder. Khi teardownBot()
+      // gỡ listener, goto() có thể treo vĩnh viễn; race bên dưới đảm bảo
+      // attempt luôn kết thúc và timer luôn được dọn.
+      const abortAttempt = (reason) => {
+        if (abortReason) return
+        abortReason = reason
+        try { bot.pathfinder.setGoal(null) } catch {}
+        try { bot.clearControlStates?.() } catch {}
+        abortResolve(reason)
+      }
+      this._activeMoveCancel = abortAttempt
+
       const onForcedMove = () => { forcedMoveCount++ }
       const onPathUpdate = (result = {}) => {
         const status = result.status ?? 'unknown'
@@ -979,52 +1011,82 @@ class MiningBot {
       }
       bot.on('forcedMove', onForcedMove)
       bot.on('path_update', onPathUpdate)
-      const gotoPromise = bot.pathfinder.goto(goal)
+
+      // Không await trực tiếp goto(): luôn race với abort để không bị treo
+      // khi bot mất kết nối / bị teardown giữa lúc pathfinder đang chạy.
+      const gotoOutcome = bot.pathfinder.goto(goal).then(
+        () => ({ ok: true }),
+        err => ({ ok: false, err })
+      )
+
       const stuckTimer = setInterval(() => {
         try {
-          if (!cancellationRequested && (bot !== this.bot || (gen != null && !this.isBotValid(gen)))) {
-            cancellationRequested = true
-            bot.pathfinder.setGoal(null)
+          // Luôn validate trước, kể cả khi đã abort/stuck trước đó.
+          if (bot !== this.bot || (gen != null && !this.isBotValid(gen)) || bot._client?.ended || !bot.entity) {
+            abortAttempt('invalid')
             return
           }
-          const pos = bot.entity?.position
+          if (abortReason) return
+          const pos = bot.entity.position
           if (!pos) return
           if (pos.distanceTo(lastProgressPos) >= 0.25) {
             lastProgressPos = pos.clone()
             lastProgressAt = Date.now()
-          } else if (Date.now() - lastProgressAt >= 6000) {
-            stuck = true
-            cancellationRequested = true
-            this.log(`move made no progress for 6s; recalculating path (${attempt + 1}/${maxReplans + 1})`, 'warn')
-            bot.pathfinder.setGoal(null)
+            return
           }
+          if (Date.now() - lastProgressAt < stuckAfterMs) return
+          stuck = true
+          if (!stuckLogged) {
+            stuckLogged = true
+            const seconds = Math.round(stuckAfterMs / 1000)
+            this.log(`move made no progress for ${seconds}s; recalculating path (${attempt + 1}/${maxReplans + 1})`, 'warn')
+          }
+          abortAttempt('stuck')
         } catch {}
-      }, 1000)
+      }, stuckPollMs)
+
       const timeout = setTimeout(() => {
         timedOut = true
-        cancellationRequested = true
-        try { bot.pathfinder.setGoal(null) } catch {}
+        abortAttempt('timeout')
       }, remainingMs)
 
       try {
-        await gotoPromise
-        reached = true
-      } catch (err) {
-        if (stuck && forcedMoveCount > 0) {
-          this.log(`server corrected bot position ${forcedMoveCount} times during this path attempt`, 'warn')
+        const outcome = await Promise.race([
+          gotoOutcome,
+          abortPromise.then(reason => ({ ok: false, aborted: true, reason }))
+        ])
+
+        if (outcome.ok) {
+          reached = true
+        } else if (outcome.aborted) {
+          if (outcome.reason === 'invalid') return false
+          if (stuck && forcedMoveCount > 0) {
+            this.log(`server corrected bot position ${forcedMoveCount} times during this path attempt`, 'warn')
+          }
+          if (outcome.reason === 'stuck' && attempt < maxReplans && Date.now() < deadline) {
+            await sleep(250)
+            continue
+          }
+          if (outcome.reason === 'timeout') this.log('move timeout', 'warn')
+          break
+        } else {
+          if (stuck && forcedMoveCount > 0) {
+            this.log(`server corrected bot position ${forcedMoveCount} times during this path attempt`, 'warn')
+          }
+          if (stuck && attempt < maxReplans && Date.now() < deadline) {
+            await sleep(250)
+            continue
+          }
+          if (timedOut) this.log('move timeout', 'warn')
+          else this.log(`move failed: ${errText(outcome.err)}`, 'warn')
+          break
         }
-        if (stuck && attempt < maxReplans && Date.now() < deadline) {
-          await sleep(250)
-          continue
-        }
-        if (timedOut) this.log('move timeout', 'warn')
-        else this.log(`move failed: ${err.message}`, 'warn')
-        break
       } finally {
         clearInterval(stuckTimer)
         clearTimeout(timeout)
         bot.removeListener('forcedMove', onForcedMove)
         bot.removeListener('path_update', onPathUpdate)
+        if (this._activeMoveCancel === abortAttempt) this._activeMoveCancel = null
       }
     }
 
@@ -1717,29 +1779,7 @@ export class MiningManager extends EventEmitter {
   }
 
   sanitizeConfigForClient (config) {
-    const copy = JSON.parse(JSON.stringify(config ?? {}))
-    if (copy.flow?.loginCommands) copy.flow.loginCommands = copy.flow.loginCommands.map(redactSecrets)
-    if (Array.isArray(copy.accounts)) {
-      copy.accounts = copy.accounts.map((a) => ({
-        username: a.username,
-        // Never leak passwords to dashboard clients
-        password: a.password ? '***' : '',
-        auth: a.auth || 'offline',
-        // flow override không chứa secret — gửi cho dashboard để hiển thị
-        // strict config (targetRadius/verifyTolerance/nudgeTimeoutMs).
-        // Thiếu flow thì để {} cho UI render placeholder "global".
-        flow: a.flow ? JSON.parse(JSON.stringify(a.flow)) : {}
-      }))
-      for (const account of copy.accounts) {
-        if (account.flow.loginCommands) account.flow.loginCommands = account.flow.loginCommands.map(redactSecrets)
-      }
-    }
-    if (copy.discord) {
-      // Never leak webhook URL / bot token to dashboard clients
-      if (copy.discord.webhookUrl) copy.discord.webhookUrl = '***'
-      if (copy.discord.botToken) copy.discord.botToken = '***'
-    }
-    return copy
+    return sanitizeConfig(config)
   }
 
   discordStatus () {
@@ -2008,6 +2048,35 @@ export class MiningManager extends EventEmitter {
     this.persistConfig()
   }
 
+  // Đặt target trực tiếp từ CLI. index = 'all' nghĩa là ghi vào flow global.
+  setTargetPosition (index, position) {
+    const pos = {
+      x: Number(position?.x),
+      y: Number(position?.y),
+      z: Number(position?.z)
+    }
+    if (![pos.x, pos.y, pos.z].every(Number.isFinite)) {
+      throw new Error('target position must be finite numbers (x y z)')
+    }
+    if (String(index).toLowerCase() === 'all') {
+      this.config.flow ??= {}
+      this.config.flow.targetPosition = { ...pos }
+      this.persistConfig()
+      this.reloadConfig()
+      this.log('system', `global target set to ${pos.x}, ${pos.y}, ${pos.z}`)
+      return this.getState()
+    }
+    const i = Number(index)
+    if (!Number.isInteger(i) || i < 1 || i > this.maxBots) {
+      throw new Error(`Bot ${index} does not exist (1..${this.maxBots})`)
+    }
+    this.persistTargetPosition(i, pos)
+    // Đọc lại từ đĩa để bot đang chạy nhận target mới ngay.
+    this.reloadConfig()
+    this.log('system', `target for bot ${i} set to ${pos.x}, ${pos.y}, ${pos.z}`)
+    return this.getState()
+  }
+
   async restartFlow (index) {
     const bot = this.bots.get(Number(index))
     if (!bot) throw new Error(`Bot ${index} is not started yet (press Start first)`)
@@ -2149,97 +2218,7 @@ export class MiningManager extends EventEmitter {
   }
 
   validateConfig (cfg) {
-    const problems = []
-    if (!Array.isArray(cfg.servers) || !cfg.servers.length) problems.push('servers is empty')
-    else {
-      for (const s of cfg.servers) {
-        if (!s.host) problems.push('server.host is empty')
-        if (!Number.isInteger(Number(s.port)) || Number(s.port) < 1 || Number(s.port) > 65535) problems.push(`server.port invalid for ${s.host}`)
-      }
-    }
-    if (!Array.isArray(cfg.accounts) || !cfg.accounts.length) problems.push('accounts is empty')
-    else {
-      cfg.accounts.forEach((a, i) => {
-        if (!String(a.username ?? '').trim()) problems.push(`accounts[${i}].username is empty`)
-        if (cfg.accounts.slice(0, i).some(other => String(other.username).toLowerCase() === String(a.username).toLowerCase())) {
-          problems.push(`duplicate account username: ${a.username}`)
-        }
-        const tag = a.username || `#${i + 1}`
-        const ws = a.flow?.warpSlot
-        if (ws !== undefined && ws !== '' && !(Number.isInteger(Number(ws)) && Number(ws) >= 0 && Number(ws) <= 53)) {
-          problems.push(`accounts[${tag}].flow.warpSlot must be 0..53`)
-        }
-        const tp2 = a.flow?.targetPosition
-        if (tp2 !== undefined && (!Number.isFinite(Number(tp2.x)) || !Number.isFinite(Number(tp2.y)) || !Number.isFinite(Number(tp2.z)))) {
-          problems.push(`accounts[${tag}].flow.targetPosition must be numbers`)
-        }
-        const tr = a.flow?.targetRadius
-        if (tr !== undefined && tr !== '' && !(Number(tr) > 0)) {
-          problems.push(`accounts[${tag}].flow.targetRadius must be > 0`)
-        }
-        if (a.flow?.allowParkour !== undefined && typeof a.flow.allowParkour !== 'boolean') {
-          problems.push(`accounts[${tag}].flow.allowParkour must be boolean`)
-        }
-        if (a.flow?.autoCheckAura !== undefined && typeof a.flow.autoCheckAura !== 'boolean') {
-          problems.push(`accounts[${tag}].flow.autoCheckAura must be boolean`)
-        }
-        const vt = a.flow?.verifyTolerance
-        if (vt !== undefined && vt !== '' && !(Number(vt) > 0)) {
-          problems.push(`accounts[${tag}].flow.verifyTolerance must be > 0`)
-        }
-        const nt = a.flow?.nudgeTimeoutMs
-        if (nt !== undefined && nt !== '' && !(Number(nt) >= 0)) {
-          problems.push(`accounts[${tag}].flow.nudgeTimeoutMs must be >= 0`)
-        }
-      })
-    }
-    const tp = cfg.flow?.targetPosition
-    if (tp && (!Number.isFinite(Number(tp.x)) || !Number.isFinite(Number(tp.y)) || !Number.isFinite(Number(tp.z)))) {
-      problems.push('flow.targetPosition must be numbers')
-    }
-    if (cfg.flow?.allowParkour !== undefined && typeof cfg.flow.allowParkour !== 'boolean') {
-      problems.push('flow.allowParkour must be boolean')
-    }
-    if (cfg.flow?.autoCheckAura !== undefined && typeof cfg.flow.autoCheckAura !== 'boolean') {
-      problems.push('flow.autoCheckAura must be boolean')
-    }
-    for (const k of ['commandDelayMs', 'settleDelayMs', 'guiOpenDelayMs', 'clickDelayMs']) {
-      const v = cfg.flow?.[k]
-      if (v != null && !(Number(v) >= 0)) problems.push(`flow.${k} must be >= 0`)
-    }
-    const hs = cfg.flow?.hotbarSlot
-    if (hs != null && !(Number.isInteger(Number(hs)) && Number(hs) >= 0 && Number(hs) <= 8)) {
-      problems.push('flow.hotbarSlot must be 0..8')
-    }
-    const ws = cfg.flow?.warpSlot
-    if (ws != null && !(Number.isInteger(Number(ws)) && Number(ws) >= 0 && Number(ws) <= 53)) {
-      problems.push('flow.warpSlot must be 0..53')
-    }
-    const ds = cfg.daily?.slot
-    if (ds != null && !(Number.isInteger(Number(ds)) && Number(ds) >= 0 && Number(ds) <= 53)) {
-      problems.push('daily.slot must be 0..53')
-    }
-    const dc = cfg.discord ?? {}
-    for (const section of ['reconnect', 'recovery', 'velocity', 'daily', 'discord']) {
-      if (cfg[section]?.enabled !== undefined && typeof cfg[section].enabled !== 'boolean') problems.push(`${section}.enabled must be boolean`)
-    }
-    for (const key of ['delayMs', 'maxDelayMs', 'jitterMs', 'maxAttempts', 'connectTimeoutMs']) {
-      const value = cfg.reconnect?.[key]
-      if (value !== undefined && (!Number.isFinite(Number(value)) || Number(value) < 0)) problems.push(`reconnect.${key} must be finite and >= 0`)
-    }
-    if (dc.enabled) {
-      if (!dc.webhookUrl) problems.push('discord.webhookUrl is required when discord is enabled')
-      else if (!String(dc.webhookUrl).startsWith('https://discord.com/api/webhooks/') &&
-               !String(dc.webhookUrl).startsWith('https://discordapp.com/api/webhooks/')) {
-        problems.push('discord.webhookUrl must be a Discord webhook URL')
-      }
-      if (dc.botToken && !dc.channelId) problems.push('discord.channelId is required when botToken is set')
-      if (dc.channelId && !dc.botToken) problems.push('discord.botToken is required when channelId is set')
-      if (dc.notifyLevel != null && !['error', 'important', 'all'].includes(dc.notifyLevel)) {
-        problems.push('discord.notifyLevel must be error|important|all')
-      }
-    }
-    return problems
+    return validateConfig(cfg)
   }
 
   reconcileAccounts (next) {

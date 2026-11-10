@@ -24,7 +24,8 @@ function movementFixture (flow, onGoto) {
       goto: onGoto,
       setGoal (goal) { this.goal = goal }
     },
-    setControlState () {}
+    setControlState () {},
+    clearControlStates () {}
   })
   const instance = Object.assign(Object.create(MiningBot.prototype), {
     bot,
@@ -92,7 +93,8 @@ test('stalled path is cancelled and recalculated once before reaching the target
   let rejectFirst
   const { bot, instance } = movementFixture({
     targetPosition: { x: 3, y: 64, z: 3 },
-    moveTimeoutMs: 15000
+    moveTimeoutMs: 15000,
+    moveStuckMs: 50
   }, () => {
     attempts++
     if (attempts === 1) return new Promise((resolve, reject) => { rejectFirst = reject })
@@ -106,4 +108,61 @@ test('stalled path is cancelled and recalculated once before reaching the target
 
   assert.equal(await instance.moveToTarget(), true)
   assert.equal(attempts, 2)
+})
+
+test('stalled attempts log once each and leave no timer running', async () => {
+  const logs = []
+  const { bot, instance } = movementFixture({
+    targetPosition: { x: 3, y: 64, z: 3 },
+    moveTimeoutMs: 5000,
+    moveStuckMs: 40
+  }, () => new Promise(() => {}))
+  instance.log = (message) => {
+    if (String(message).includes('no progress')) logs.push(message)
+  }
+  // setGoal(null) không settle goto — mô phỏng lúc bot bị teardown.
+  bot.pathfinder.setGoal = goal => { bot.pathfinder.goal = goal }
+
+  assert.equal(await instance.moveToTarget(), false)
+  assert.equal(logs.length, 3)
+  assert.equal(instance._activeMoveCancel, null)
+
+  const countAfter = logs.length
+  await new Promise(resolve => setTimeout(resolve, 120))
+  assert.equal(logs.length, countAfter)
+})
+
+test('pending move aborts when the bot generation changes', async () => {
+  const logs = []
+  const { bot, instance } = movementFixture({
+    targetPosition: { x: 3, y: 64, z: 3 },
+    moveTimeoutMs: 5000,
+    moveStuckMs: 100
+  }, () => new Promise(() => {}))
+  instance.log = (message) => {
+    if (String(message).includes('no progress')) logs.push(message)
+  }
+  bot.pathfinder.setGoal = goal => { bot.pathfinder.goal = goal }
+
+  const pending = instance.moveToTarget(1)
+  setTimeout(() => { instance.flowGeneration++ }, 60)
+
+  assert.equal(await pending, false)
+  assert.equal(logs.length, 0)
+  assert.equal(instance._activeMoveCancel, null)
+})
+
+test('cancelMovement aborts a pending path immediately', async () => {
+  const { bot, instance } = movementFixture({
+    targetPosition: { x: 3, y: 64, z: 3 },
+    moveTimeoutMs: 5000,
+    moveStuckMs: 1000
+  }, () => new Promise(() => {}))
+  bot.pathfinder.setGoal = goal => { bot.pathfinder.goal = goal }
+
+  const pending = instance.moveToTarget(1)
+  setTimeout(() => instance.cancelMovement('test'), 40)
+
+  assert.equal(await pending, false)
+  assert.equal(instance._activeMoveCancel, null)
 })
