@@ -170,6 +170,25 @@
             Chờ kết nối lại (ms)
             <input id="reconnectDelay" type="number" min="5000">
           </label>
+          <label title="Gửi /bal định kỳ khi đang autoclick để phát hiện bot kẹt (không kiếm được tiền)">
+            Kiểm tra số dư (/bal)
+            <select id="balToggle">
+              <option value="true">Bật</option>
+              <option value="false">Tắt</option>
+            </select>
+          </label>
+          <label>
+            Lệnh kiểm tra số dư
+            <input id="balCmd" type="text" placeholder="/bal">
+          </label>
+          <label title="Số lần check liên tục không tăng tiền thì cảnh báo Discord">
+            Ngưỡng cảnh báo tiền kẹt (lần)
+            <input id="balNoGain" type="number" min="1">
+          </label>
+          <label title="Số lần kẹt liên tục thì tự recovery flow; 0 = tắt (chỉ cảnh báo)">
+            Ngưỡng recovery vì tiền kẹt (0 = tắt)
+            <input id="balRecover" type="number" min="0">
+          </label>
         </div>
       </section>
 

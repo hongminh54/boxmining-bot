@@ -220,6 +220,7 @@ button.bot-name { display: block; background: none; padding: 0; color: var(--tex
 .badge.online { color: #b8b4ff; background: #2b2748; }
 .badge.error { color: var(--bad); background: #37212e; }
 .text-error { color: var(--bad); }
+.text-warn { color: var(--warn); }
 .activity-item { display: grid; grid-template-columns: 65px 100px minmax(0, 1fr); gap: 12px; font-size: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .activity-item:last-child { border: 0; }
 .activity-item time { font: 11px/1.8 Consolas, monospace; color: var(--muted); }

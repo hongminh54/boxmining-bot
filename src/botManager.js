@@ -2326,6 +2326,7 @@ export class MiningManager extends EventEmitter {
     if (partial.velocity) Object.assign(next.velocity ??= {}, partial.velocity)
     if (partial.reconnect) Object.assign(next.reconnect ??= {}, partial.reconnect)
     if (partial.daily) Object.assign(next.daily ??= {}, partial.daily)
+    if (partial.balCheck) Object.assign(next.balCheck ??= {}, partial.balCheck)
     if (partial.discord) {
       // '***' from client means "keep existing secret"
       const prev = this.config.discord ?? {}
@@ -2354,6 +2355,7 @@ export class MiningManager extends EventEmitter {
       bot.velocityConfig = next.velocity
       bot.reconnectConfig = next.reconnect
       bot.daily = next.daily
+      bot.balCheckConfig = next.balCheck ?? {}
     }
     this.log('system', 'configuration saved')
     if (JSON.stringify(next.discord ?? {}) !== previousDiscord) {

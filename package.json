@@ -11,7 +11,7 @@
     "start": "node src/index.js",
     "dashboard": "node src/server.js",
     "test": "node --test",
-    "check": "node --check src/botManager.js && node --check src/server.js && node --check src/index.js && node --check src/cli.js && node --check src/configSchema.js && node --check src/configEdit.js && node --check src/discord.js && node --check src/discordBot.js && node --check src/velocity.js && node --check src/logger.js && node --check src/processGuard.js && node --check public/app.js && echo ALL-OK"
+    "check": "node --check src/botManager.js && node --check src/server.js && node --check src/index.js && node --check src/cli.js && node --check src/configSchema.js && node --check src/configEdit.js && node --check src/discord.js && node --check src/discordBot.js && node --check src/velocity.js && node --check src/balanceCheck.js && node --check src/logger.js && node --check src/processGuard.js && node --check public/app.js && echo ALL-OK"
   },
   "dependencies": {
     "discord.js": "14.27.0",

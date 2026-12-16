@@ -65,7 +65,7 @@ function renderInspector () {
   const content = `<div class="inspector-status"><span class="badge ${badge}">${label}</span><span>${escapeHtml(bot.currentServer || 'Chưa kết nối')}</span></div>
     <div class="inspector-progress"><small>TIẾN TRÌNH HIỆN TẠI</small><h3>${escapeHtml(reconnectText(bot) || flowSteps[bot.lastFlowStep] || 'Sẵn sàng khởi chạy')}</h3></div>
     ${bot.lastError ? `<div class="bot-error"><strong>Lỗi gần nhất</strong><p>${escapeHtml(bot.lastError)}</p></div>` : ''}
-    <dl class="inspector-grid"><div><dt>Máu / Thức ăn</dt><dd>${escapeHtml(bot.health ?? '—')} / ${escapeHtml(bot.food ?? '—')}</dd></div><div><dt>Death / Reconnect</dt><dd>${bot.deathCount ?? 0} / ${bot.totalReconnects ?? 0}</dd></div><div><dt>Vị trí hiện tại</dt><dd>${escapeHtml(positionText(bot.position).replace('pos:', 'XYZ'))}</dd></div><div><dt>Vị trí đích</dt><dd>${escapeHtml(positionText(bot.target).replace('pos:', 'XYZ'))}</dd></div><div><dt>Warp / Bán kính</dt><dd>${escapeHtml(bot.warpSlot ?? '—')} / ${escapeHtml(bot.targetRadius ?? '—')}</dd></div><div><dt>Velocity / Chế độ</dt><dd>${bot.velocityEnabled ? 'ON' : 'OFF'} / ${bot.strict ? 'Strict' : 'Legacy'}</dd></div><div><dt>Aura</dt><dd>${bot.autoCheckAura === false ? 'Bỏ qua' : 'Tự động'}</dd></div></dl>
+    <dl class="inspector-grid"><div><dt>Máu / Thức ăn</dt><dd>${escapeHtml(bot.health ?? '—')} / ${escapeHtml(bot.food ?? '—')}</dd></div><div><dt>Death / Reconnect</dt><dd>${bot.deathCount ?? 0} / ${bot.totalReconnects ?? 0}</dd></div><div><dt>Vị trí hiện tại</dt><dd>${escapeHtml(positionText(bot.position).replace('pos:', 'XYZ'))}</dd></div><div><dt>Vị trí đích</dt><dd>${escapeHtml(positionText(bot.target).replace('pos:', 'XYZ'))}</dd></div><div><dt>Warp / Bán kính</dt><dd>${escapeHtml(bot.warpSlot ?? '—')} / ${escapeHtml(bot.targetRadius ?? '—')}</dd></div><div><dt>Velocity / Chế độ</dt><dd>${bot.velocityEnabled ? 'ON' : 'OFF'} / ${bot.strict ? 'Strict' : 'Legacy'}</dd></div><div><dt>Aura</dt><dd>${bot.autoCheckAura === false ? 'Bỏ qua' : 'Tự động'}</dd></div><div><dt>Số dư</dt><dd>${escapeHtml(bot.balance != null ? formatBalance(bot.balance) : '—')}</dd></div><div><dt>Check số dư</dt><dd>${escapeHtml(bot.balanceAt ? new Date(bot.balanceAt).toLocaleTimeString('vi-VN', { hour12: false }) : (bot.balCheckEnabled ? 'Chờ check đầu…' : 'Tắt'))}</dd></div><div><dt>Tiền kẹt</dt><dd class="${(bot.flatStreak ?? 0) >= 5 ? 'text-warn' : ''}">${bot.flatStreak ?? 0} lần</dd></div></dl>
     <div class="inspector-actions"><button data-action="${bot.online || busy ? 'stop' : 'start'}" data-index="${id}" class="${bot.online || busy ? 'danger' : ''}">${bot.online || busy ? 'Dừng bot' : 'Khởi chạy bot'}</button><button class="secondary" data-action="console" data-index="${id}">Mở console</button><button class="secondary" data-action="daily" data-index="${id}" ${!bot.miningActive || bot.dailyActive ? 'disabled' : ''}>Nhận quà</button></div>
     <section class="inspector-section"><h3>Tin nhắn gần nhất</h3><p class="last-message">${escapeHtml(bot.lastMessage || 'Chưa có tin nhắn')}</p></section>
     <section class="inspector-section"><h3>Thao tác nâng cao</h3><p class="hint">Chạy lại flow trên kết nối hiện tại. Đặt vị trí đích sẽ thay đổi cấu hình farm của bot.</p><div class="inspector-actions"><button class="secondary" data-action="restart-flow" data-index="${id}" ${!bot.online || bot.flowRunning || bot.dailyActive ? 'disabled' : ''}>Chạy lại flow</button><button class="secondary" data-action="recalibrate" data-index="${id}" ${!bot.online ? 'disabled' : ''}>Đặt vị trí đích tại đây</button></div></section>`
@@ -116,7 +116,8 @@ groupSettings('.config-panel', [
   ['Máy chủ & kết nối', 'Thiết lập phiên kết nối Minecraft.', ['serverSelect', 'versionInput', 'velocityToggle']],
   ['Khu farm & công cụ', 'Cấu hình chung, áp dụng cho tài khoản không có tùy chỉnh riêng.', ['autoMineCmd', 'warpSlot', 'hotbarSlot', 'requiredTool', 'allowParkour']],
   ['Vị trí & hướng nhìn', 'Tọa độ chân bot tại vị trí farm. Pitch tính bằng radian.', ['targetX', 'targetY', 'targetZ', 'lookPitch']],
-  ['Tự kết nối lại', 'Khi action lỗi, bot ngắt kết nối và chạy lại flow nếu tùy chọn này được bật.', ['reconnectToggle', 'reconnectDelay', 'commandDelay']]
+  ['Tự kết nối lại', 'Khi action lỗi, bot ngắt kết nối và chạy lại flow nếu tùy chọn này được bật.', ['reconnectToggle', 'reconnectDelay', 'commandDelay']],
+  ['Kiểm tra số dư', 'Gửi lệnh /bal định kỳ khi đang autoclick để phát hiện bot kẹt (tiền không tăng).', ['balToggle', 'balCmd', 'balNoGain', 'balRecover']]
 ])
 groupSettings('.discord-panel', [
   ['Kết nối Discord', 'Giá trị *** nghĩa là giữ nguyên thông tin bí mật đã lưu.', ['discordToggle', 'discordWebhook', 'discordToken']],
@@ -178,6 +179,11 @@ async function runAction (fn, success) {
 function positionText (position) {
   if (!position) return 'pos: -'
   return `pos: ${position.x}, ${position.y}, ${position.z}`
+}
+
+function formatBalance (value) {
+  if (value == null || !Number.isFinite(Number(value))) return '—'
+  return `${new Intl.NumberFormat('vi-VN').format(Number(value))} xu`
 }
 
 function reconnectText (bot) {
@@ -252,7 +258,7 @@ function renderBots (bots) {
     const checked = selectedBots.has(id)
     const html = `<label class="row-check"><input type="checkbox" data-select-bot="${escapeHtml(id)}" aria-label="Chọn ${escapeHtml(bot.username)}" ${checked ? 'checked' : ''}></label>
       <div class="fleet-identity"><span class="avatar" aria-hidden="true">${escapeHtml(bot.username.slice(0, 1).toUpperCase())}</span><div><button class="bot-name" data-action="inspect" data-index="${escapeHtml(id)}">${escapeHtml(bot.username)}</button><small>${escapeHtml(bot.currentServer || 'Chưa kết nối')}</small></div></div>
-      <div><span class="badge ${badge}">${label}</span><small class="row-sub">${bot.deathCount ?? 0} death · ${bot.totalReconnects ?? 0} reconnect</small></div>
+      <div><span class="badge ${badge}">${label}</span><small class="row-sub">${escapeHtml(bot.deathCount ?? 0)} death · ${escapeHtml(bot.totalReconnects ?? 0)} reconnect${bot.balance != null ? ` · ${escapeHtml(formatBalance(bot.balance))}` : ''}</small></div>
       <div class="fleet-progress"><span>${escapeHtml(reconnectText(bot) || flowSteps[bot.lastFlowStep] || 'Sẵn sàng khởi chạy')}</span><small class="row-sub ${bot.lastError ? 'text-error' : ''}">${escapeHtml(bot.lastError || positionText(bot.position).replace('pos:', 'XYZ'))}</small></div>
       <div class="row-actions"><button class="ghost" data-action="inspect" data-index="${escapeHtml(id)}">Chi tiết</button><button class="${bot.online || busy ? 'danger' : 'secondary'}" data-action="${bot.online || busy ? 'stop' : 'start'}" data-index="${escapeHtml(id)}">${bot.online || busy ? 'Dừng' : 'Chạy'}</button></div>`
     patchContent(row, html)
@@ -358,6 +364,10 @@ function renderConfig (config) {
   $('autoCheckAura').value = String(config.flow?.autoCheckAura !== false)
   $('reconnectToggle').value = String(config.reconnect?.enabled !== false)
   $('reconnectDelay').value = config.reconnect?.delayMs ?? 15000
+  $('balToggle').value = String(config.balCheck?.enabled === true)
+  $('balCmd').value = config.balCheck?.command ?? '/bal'
+  $('balNoGain').value = config.balCheck?.noGainAlertAfter ?? 5
+  $('balRecover').value = config.balCheck?.recoverAfterFlat ?? 0
 
   $('discordToggle').value = String(config.discord?.enabled === true)
   // Secret redacted '***' = giữ nguyên; user gõ đè mới đổi (giống password)
@@ -485,6 +495,12 @@ function currentConfigPayload () {
     reconnect: {
       enabled: $('reconnectToggle').value === 'true',
       delayMs: Number($('reconnectDelay').value)
+    },
+    balCheck: {
+      enabled: $('balToggle').value === 'true',
+      command: $('balCmd').value.trim() || '/bal',
+      noGainAlertAfter: Number($('balNoGain').value) || 5,
+      recoverAfterFlat: Number($('balRecover').value) || 0
     },
     discord: {
       enabled: $('discordToggle').value === 'true',
