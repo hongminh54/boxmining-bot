@@ -1626,6 +1626,9 @@ class MiningBot {
   }
 
   stopBalanceCheck () {
+    // Token chống race: stop giữa lúc runBalanceCheck đang chờ safeChat,
+    // wait chưa kịp đăng ký thì continuation phải tự biết đã bị hủy.
+    this._balToken = (this._balToken ?? 0) + 1
     if (this._balTimer) {
       clearTimeout(this._balTimer)
       this._balTimer = null
@@ -1636,23 +1639,31 @@ class MiningBot {
 
   async runBalanceCheck () {
     if (!this.canRunBalanceCheck()) {
-      // Bận (flow/recovery/daily/GUI) — thử lại sau 10s, không spam.
-      if (this.balCheckEnabled()) this.scheduleBalanceCheck(10000)
+      // Bận thật sự (flow/recovery/daily/GUI) — thử lại sau 10s.
+      // Phiên đã chết hoặc farm đã dừng thủ công: KHÔNG hẹn lại — startMining
+      // sẽ gọi startBalanceCheck khi farm quay lại.
+      const sessionAlive = !!this.bot && !this.bot._client?.ended &&
+        !this.manuallyStopped && !this.manualMiningStop && !this.deathReconnectPending
+      if (this.balCheckEnabled() && sessionAlive) this.scheduleBalanceCheck(10000)
       return
     }
     const bot = this.bot
     const gen = this.flowGeneration
+    const balToken = this._balToken ?? 0
     try {
       await this.safeChat(String(this.balCheckConfig.command ?? '/bal'), Math.max(0, numberConfig(this.balCheckConfig.minChatGapMs, 3000)))
     } catch {
+      if ((this._balToken ?? 0) !== balToken) return
       this._balFails++
       this.log(`balance: không gửi được lệnh kiểm tra số dư (fail ${this._balFails})`, 'warn')
       this.scheduleBalanceCheck()
       return
     }
-    if (this.bot !== bot || gen !== this.flowGeneration) return
-    const value = await this.waitForBalanceMessage(bot, gen)
-    if (this.bot !== bot || gen !== this.flowGeneration) return
+    if (this.bot !== bot || gen !== this.flowGeneration || (this._balToken ?? 0) !== balToken) return
+    const value = await this.waitForBalanceMessage(bot, gen, balToken)
+    if (this.bot !== bot || gen !== this.flowGeneration || (this._balToken ?? 0) !== balToken) return
+    // Cancelled (stop/reconnect/mining off giữa chừng): không tính fail, không hẹn lại.
+    if (value === 'cancelled') return
     if (Number.isFinite(value)) {
       this._balFails = 0
       this.balance = value
@@ -1673,8 +1684,9 @@ class MiningBot {
     this.scheduleBalanceCheck()
   }
 
-  // Chờ một tin nhắn chat chứa số dư; timeout hoặc bot đổi -> null.
-  waitForBalanceMessage (bot, gen) {
+  // Chờ một tin nhắn chat chứa số dư: number = thành công, null = timeout,
+  // 'cancelled' = bị hủy chủ động (stop/reconnect) — phân biệt để không tính fail.
+  waitForBalanceMessage (bot, gen, balToken = this._balToken ?? 0) {
     let cancel = () => {}
     const promise = new Promise((resolve) => {
       let done = false
@@ -1694,10 +1706,12 @@ class MiningBot {
         if (Number.isFinite(value)) finish(value)
       }
       const onEnd = () => finish(null)
-      cancel = () => finish(null)
+      cancel = () => finish('cancelled')
       this._balWait = { cancel }
       bot.on('messagestr', onMsg)
       bot.once('end', onEnd)
+      // Stop đã chạy trong lúc chờ safeChat: wait này đã vô hiệu hoá.
+      if ((this._balToken ?? 0) !== balToken) return finish('cancelled')
       timer = setTimeout(() => finish(null), Math.max(1000, numberConfig(this.balCheckConfig.responseTimeoutMs, 10000)))
       if (timer.unref) timer.unref()
     })

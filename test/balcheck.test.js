@@ -151,3 +151,38 @@ test('invalid balCheck values are rejected', () => {
 test('missing balCheck section stays valid (feature off by default)', () => {
   assert.deepEqual(validateConfig(baseConfig(undefined)), [])
 })
+
+// Fix sau self-review: cancel phải khác timeout (không log fail, không reschedule)
+test('cancelled check neither logs failure nor reschedules', async () => {
+  const f = fixture()
+  const pending = f.instance.runBalanceCheck()
+  f.instance.stopBalanceCheck()
+  await pending
+  assert.equal(f.instance._balFails, 0, 'cancel không được tính là fail')
+  assert.ok(!f.logs.some(l => l.level === 'warn'), 'cancel không được log warn')
+  assert.equal(f.instance._balTimer, null, 'cancel không được hẹn lại')
+})
+
+test('busy reschedule stops when the session is gone or mining was stopped manually', async () => {
+  const stopped = fixture()
+  stopped.instance.manuallyStopped = true
+  await stopped.instance.runBalanceCheck()
+  assert.equal(stopped.instance._balTimer, null)
+
+  const offline = fixture()
+  offline.instance.bot._client.ended = true
+  await offline.instance.runBalanceCheck()
+  assert.equal(offline.instance._balTimer, null)
+
+  const manualMining = fixture()
+  manualMining.instance.manualMiningStop = true
+  await manualMining.instance.runBalanceCheck()
+  assert.equal(manualMining.instance._balTimer, null)
+
+  // Còn phiên sống + chỉ đang bận flow -> vẫn hẹn lại để thử tiếp
+  const busy = fixture()
+  busy.instance.flowRunning = true
+  await busy.instance.runBalanceCheck()
+  assert.ok(busy.instance._balTimer, 'bận flow thật sự thì phải thử lại sau')
+  busy.instance.stopBalanceCheck()
+})
