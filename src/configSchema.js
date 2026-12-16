@@ -74,12 +74,19 @@ export function validateConfig (cfg) {
     problems.push('daily.slot must be 0..53')
   }
   const dc = cfg.discord ?? {}
-  for (const section of ['reconnect', 'recovery', 'velocity', 'daily', 'discord']) {
+  for (const section of ['reconnect', 'recovery', 'velocity', 'daily', 'balCheck', 'discord']) {
     if (cfg[section]?.enabled !== undefined && typeof cfg[section].enabled !== 'boolean') problems.push(`${section}.enabled must be boolean`)
   }
   for (const key of ['delayMs', 'maxDelayMs', 'jitterMs', 'maxAttempts', 'connectTimeoutMs']) {
     const value = cfg.reconnect?.[key]
     if (value !== undefined && (!Number.isFinite(Number(value)) || Number(value) < 0)) problems.push(`reconnect.${key} must be finite and >= 0`)
+  }
+  for (const key of ['checkIntervalMinMs', 'checkIntervalMaxMs', 'jitterMs', 'responseTimeoutMs', 'noGainAlertAfter', 'recoverAfterFlat', 'minChatGapMs']) {
+    const value = cfg.balCheck?.[key]
+    if (value !== undefined && (!Number.isFinite(Number(value)) || Number(value) < 0)) problems.push(`balCheck.${key} must be finite and >= 0`)
+  }
+  if (cfg.balCheck?.command !== undefined && !String(cfg.balCheck.command).trim()) {
+    problems.push('balCheck.command must be a non-empty string')
   }
   if (dc.enabled) {
     if (!dc.webhookUrl) problems.push('discord.webhookUrl is required when discord is enabled')

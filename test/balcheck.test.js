@@ -123,3 +123,31 @@ test('increased balance resets the streak and clears previous warnings', async (
   assert.equal(f.instance.balance, 1500)
   assert.ok(!f.logs.some(l => l.level === 'warn'))
 })
+// Task 3: config validation cho section balCheck
+import { validateConfig } from '../src/configSchema.js'
+
+function baseConfig (balCheck) {
+  return { servers: [{ host: 'test', port: 25565 }], accounts: [{ username: 'a' }], balCheck }
+}
+
+test('valid balCheck config passes validation', () => {
+  const problems = validateConfig(baseConfig({
+    enabled: true, command: '/bal', checkIntervalMinMs: 30000, checkIntervalMaxMs: 60000,
+    jitterMs: 5000, responseTimeoutMs: 10000, noGainAlertAfter: 5, recoverAfterFlat: 0, minChatGapMs: 3000
+  }))
+  assert.deepEqual(problems, [])
+})
+
+test('invalid balCheck values are rejected', () => {
+  const problems = validateConfig(baseConfig({
+    enabled: 'yes', command: '', checkIntervalMinMs: -5, recoverAfterFlat: 'abc'
+  }))
+  assert.ok(problems.some(p => p.includes('balCheck.enabled')))
+  assert.ok(problems.some(p => p.includes('balCheck.command')))
+  assert.ok(problems.some(p => p.includes('balCheck.checkIntervalMinMs')))
+  assert.ok(problems.some(p => p.includes('balCheck.recoverAfterFlat')))
+})
+
+test('missing balCheck section stays valid (feature off by default)', () => {
+  assert.deepEqual(validateConfig(baseConfig(undefined)), [])
+})
