@@ -7,6 +7,7 @@ import { lockVelocity, unlockVelocity } from './velocity.js'
 import { FileLogger } from './logger.js'
 import { setProcessGuardLogger } from './processGuard.js'
 import { enableAura } from './aura.js'
+import { parseBalance, BalanceTracker } from './balanceCheck.js'
 import { redactSecrets } from './secrets.js'
 import { writeConfigAtomic } from './configStore.js'
 import { sanitizeConfig, validateConfig } from './configSchema.js'
@@ -169,7 +170,7 @@ function effectiveFlow (accountFlow, globalFlow) {
 }
 
 class MiningBot {
-  constructor ({ manager, index, username, password, auth, servers, serverVersion, flow, accountFlow, recovery, velocity, reconnect, daily }) {
+  constructor ({ manager, index, username, password, auth, servers, serverVersion, flow, accountFlow, recovery, velocity, reconnect, daily, balCheck }) {
     this.manager = manager
     this.index = index
     this.username = username
@@ -184,6 +185,13 @@ class MiningBot {
     this.velocityConfig = velocity
     this.reconnectConfig = reconnect
     this.daily = daily || { enabled: true, command: '/daily', altCommand: '/nhanqua', slot: 4, guiTimeoutMs: 3000 }
+    this.balCheckConfig = balCheck || {}
+    this.balance = null
+    this.balanceAt = null
+    this._balFails = 0
+    this._balTimer = null
+    this._balWait = null
+    this.balanceTracker = new BalanceTracker(this.balCheckConfig)
 
     this.bot = null
     this.status = 'stopped'
@@ -277,6 +285,10 @@ class MiningBot {
       dailyActive: this.dailyActive,
       dailyAt: this.dailyAt,
       dailyResult: this.dailyResult || '',
+      balance: this.balance,
+      balanceAt: this.balanceAt,
+      flatStreak: this.balanceTracker?.flatStreak ?? 0,
+      balCheckEnabled: this.balCheckEnabled(),
       warpSlot: this.flow?.warpSlot ?? 16,
       target: tp ? { x: Number(tp.x), y: Number(tp.y), z: Number(tp.z) } : null,
       targetRadius: this.flow?.targetRadius ?? 1.5,
@@ -356,6 +368,8 @@ class MiningBot {
     this.recoveryRunning = false
     this.dailyActive = false
     this.stopRecoveryMonitor()
+    this.stopBalanceCheck()
+    this.balanceTracker?.reset()
     this.flowGeneration++
     this.cancelMovement('stopped')
     this.removeLookDownListeners()
@@ -515,6 +529,7 @@ class MiningBot {
   teardownBot () {
     // Dừng mọi attempt moveToTarget còn treo trước khi gỡ listener.
     this.cancelMovement('bot teardown')
+    this.stopBalanceCheck()
     const old = this.bot
     if (!old) return
     try { unlockVelocity(old) } catch {}
@@ -574,6 +589,8 @@ class MiningBot {
     this.connectTimer = null
     this.stopRecoveryMonitor()
     this.removeLookDownListeners()
+    this.stopBalanceCheck()
+    this.balanceTracker?.reset()
     this.cancelMovement('flow reset')
     try { bot.pathfinder?.stop() } catch {}
     try { bot.clearControlStates() } catch {}
@@ -1241,6 +1258,7 @@ class MiningBot {
     if (this.miningActive && Date.now() - this.lastMineChatAt < 30000) {
       this.log('mining chat skipped (vừa gửi <30s, mining vẫn ON)')
       this.startRecoveryMonitor()
+      this.startBalanceCheck()
       this.manager.emit('state')
       return true
     }
@@ -1284,6 +1302,7 @@ class MiningBot {
     this.recoveryAttempts = 0
     this.lastRecoveryAt = Date.now()
     this.startRecoveryMonitor()
+    this.startBalanceCheck()
     this.manager.emit('state')
     return true
   }
@@ -1333,6 +1352,8 @@ class MiningBot {
     this.manualMiningStop = true
     this.stopRecoveryMonitor()
     this.removeLookDownListeners()
+    this.stopBalanceCheck()
+    this.balanceTracker?.reset()
     this.manager.emit('state')
   }
 
@@ -1564,6 +1585,125 @@ class MiningBot {
     }
   }
 
+  // ==== /bal check: theo dõi số dư để phát hiện bot "kẹt" (autoclick chết) ====
+
+  balCheckEnabled () {
+    return this.balCheckConfig?.enabled === true
+  }
+
+  canRunBalanceCheck () {
+    const bot = this.bot
+    return this.balCheckEnabled() && this.miningActive &&
+      !this.flowRunning && !this.recoveryRunning && !this.dailyActive &&
+      !this.deathReconnectPending && !this.manualMiningStop && !this.manuallyStopped &&
+      !!bot && !bot._client?.ended && !bot.currentWindow
+  }
+
+  startBalanceCheck () {
+    if (!this.balCheckEnabled() || this._balTimer) return
+    this.scheduleBalanceCheck()
+  }
+
+  scheduleBalanceCheck (delayOverrideMs = null) {
+    if (this._balTimer) {
+      clearTimeout(this._balTimer)
+      this._balTimer = null
+    }
+    if (!this.balCheckEnabled()) return
+    const cfg = this.balCheckConfig
+    const min = Math.max(5000, numberConfig(cfg.checkIntervalMinMs, 30000))
+    const max = Math.max(min, numberConfig(cfg.checkIntervalMaxMs, 60000))
+    const jitter = Math.max(0, numberConfig(cfg.jitterMs, 5000))
+    // 3 lần check failed liên tiếp -> nới interval tối đa 4x để không spam lệnh.
+    const mult = this._balFails >= 3 ? 4 : 1
+    const base = delayOverrideMs ?? (min * mult + Math.random() * (max * mult - min * mult))
+    const delay = Math.max(5000, base + (Math.random() * 2 - 1) * jitter)
+    this._balTimer = setTimeout(() => {
+      this._balTimer = null
+      void this.runBalanceCheck()
+    }, delay)
+    if (this._balTimer.unref) this._balTimer.unref()
+  }
+
+  stopBalanceCheck () {
+    if (this._balTimer) {
+      clearTimeout(this._balTimer)
+      this._balTimer = null
+    }
+    try { this._balWait?.cancel() } catch {}
+    this._balWait = null
+  }
+
+  async runBalanceCheck () {
+    if (!this.canRunBalanceCheck()) {
+      // Bận (flow/recovery/daily/GUI) — thử lại sau 10s, không spam.
+      if (this.balCheckEnabled()) this.scheduleBalanceCheck(10000)
+      return
+    }
+    const bot = this.bot
+    const gen = this.flowGeneration
+    try {
+      await this.safeChat(String(this.balCheckConfig.command ?? '/bal'), Math.max(0, numberConfig(this.balCheckConfig.minChatGapMs, 3000)))
+    } catch {
+      this._balFails++
+      this.log(`balance: không gửi được lệnh kiểm tra số dư (fail ${this._balFails})`, 'warn')
+      this.scheduleBalanceCheck()
+      return
+    }
+    if (this.bot !== bot || gen !== this.flowGeneration) return
+    const value = await this.waitForBalanceMessage(bot, gen)
+    if (this.bot !== bot || gen !== this.flowGeneration) return
+    if (Number.isFinite(value)) {
+      this._balFails = 0
+      this.balance = value
+      this.balanceAt = Date.now()
+      const result = this.balanceTracker.record(value)
+      if (result.alert) {
+        this.log(`balance: tiền kẹt — không tăng ${this.balanceTracker.flatStreak} lần check liên tục (số dư ${value}); kiểm tra bot còn /autoclick thật không`, 'warn')
+      }
+      if (result.recover) {
+        this.log(`balance: tiền kẹt đạt ngưỡng recoverAfterFlat=${this.balCheckConfig.recoverAfterFlat} — yêu cầu recovery`, 'warn')
+        void this.doRecovery('balance')
+      }
+      this.emitState()
+    } else {
+      this._balFails++
+      this.log(`balance: check failed — không nhận được số dư sau ${numberConfig(this.balCheckConfig.responseTimeoutMs, 10000)}ms`, 'warn')
+    }
+    this.scheduleBalanceCheck()
+  }
+
+  // Chờ một tin nhắn chat chứa số dư; timeout hoặc bot đổi -> null.
+  waitForBalanceMessage (bot, gen) {
+    let cancel = () => {}
+    const promise = new Promise((resolve) => {
+      let done = false
+      let timer
+      const finish = (val) => {
+        if (done) return
+        done = true
+        clearTimeout(timer)
+        try { bot.removeListener('messagestr', onMsg) } catch {}
+        try { bot.removeListener('end', onEnd) } catch {}
+        if (this._balWait?.cancel === cancel) this._balWait = null
+        resolve(val)
+      }
+      const onMsg = (m) => {
+        if (this.bot !== bot || gen !== this.flowGeneration) return finish(null)
+        const value = parseBalance(m)
+        if (Number.isFinite(value)) finish(value)
+      }
+      const onEnd = () => finish(null)
+      cancel = () => finish(null)
+      this._balWait = { cancel }
+      bot.on('messagestr', onMsg)
+      bot.once('end', onEnd)
+      timer = setTimeout(() => finish(null), Math.max(1000, numberConfig(this.balCheckConfig.responseTimeoutMs, 10000)))
+      if (timer.unref) timer.unref()
+    })
+    return promise
+  }
+
   waitForSpawn (timeoutMs = 30000) {
     const bot = this.bot
     if (!bot) return Promise.resolve(false)
@@ -1700,6 +1840,7 @@ export class MiningManager extends EventEmitter {
     this.config.velocity ??= {}
     this.config.reconnect ??= {}
     this.config.daily ??= {}
+    this.config.balCheck ??= {}
     this.config.discord ??= {}
     this.bots = new Map()
     this.logs = []
@@ -1866,7 +2007,8 @@ export class MiningManager extends EventEmitter {
         recovery: this.config.recovery,
         velocity: this.config.velocity,
         reconnect: this.config.reconnect,
-        daily: this.config.daily
+        daily: this.config.daily,
+        balCheck: this.config.balCheck
       })
       this.bots.set(index, bot)
     } else {
@@ -1879,6 +2021,7 @@ export class MiningManager extends EventEmitter {
       bot.velocityConfig = this.config.velocity
       bot.reconnectConfig = this.config.reconnect
       bot.daily = this.config.daily
+      bot.balCheckConfig = this.config.balCheck ?? {}
     }
     return bot
   }
@@ -1895,6 +2038,7 @@ export class MiningManager extends EventEmitter {
     this.config.velocity ??= {}
     this.config.reconnect ??= {}
     this.config.daily ??= {}
+    this.config.balCheck ??= {}
     this.config.discord ??= {}
     for (const bot of this.bots.values()) {
       const account = this.config.accounts?.[bot.index - 1]
@@ -1905,6 +2049,7 @@ export class MiningManager extends EventEmitter {
       bot.velocityConfig = this.config.velocity
       bot.reconnectConfig = this.config.reconnect
       bot.daily = this.config.daily
+      bot.balCheckConfig = this.config.balCheck ?? {}
     }
     this.log('system', `configuration reloaded (pitch=${this.config.flow?.lookDownPitch}, target=${JSON.stringify(this.config.flow?.targetPosition)})`)
     // Discord đọc config live nên chỉ cần restart khi bật/tắt
