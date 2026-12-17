@@ -10,6 +10,8 @@ rem Account bat dau mac dinh
 set "DEFAULT_BOT_START_INDEX=1"
 rem Port API noi bo (CLI goi vao day)
 set "DEFAULT_DASHBOARD_PORT=3000"
+rem So lan auto-reset process toi da trong 1 phien (chong vong lap)
+set "AUTO_RESET_COUNT=0"
 rem ===============================================
 
 set "DASHBOARD_PORT=%BOXMINING_PORT%"
@@ -117,8 +119,28 @@ set "BOXMINING_AUTOSTART=true"
 set "BOT_COUNT=%BOT_COUNT%"
 set "BOT_START_INDEX=%BOT_START_INDEX%"
 set "PORT=%DASHBOARD_PORT%"
-node src/server.js
 
+:daemon_loop
+node src/server.js
+set "NODE_EXIT=%ERRORLEVEL%"
+if not "%NODE_EXIT%"=="42" goto daemon_done
+
+rem Auto-reset: bot yeu cau reset process (exit 42) - supervisor tu mo lai sau vài giay.
+set /a AUTO_RESET_COUNT+=1
+if %AUTO_RESET_COUNT% GEQ 5 goto reset_limit
+echo.
+echo [AUTO-RESET] Process duoc yeu cau reset (exit 42). Khoi dong lai sau 5 giay... (lan %AUTO_RESET_COUNT%/5)
+timeout /t 5 /nobreak >nul
+goto daemon_loop
+
+:reset_limit
+echo.
+echo [AUTO-RESET] Da 5 lan reset process lien tiep trong phien nay - DUNG lai de tranh vong lap.
+echo Kiem tra Discord / logs truoc khi mo lai bang tay.
+pause
+exit /b 1
+
+:daemon_done
 echo.
 echo BoxMining Bot daemon stopped.
 pause
