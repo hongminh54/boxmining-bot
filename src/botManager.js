@@ -8,6 +8,7 @@ import { FileLogger } from './logger.js'
 import { setProcessGuardLogger } from './processGuard.js'
 import { enableAura } from './aura.js'
 import { parseBalance, BalanceTracker } from './balanceCheck.js'
+import { probeHost } from './netProbe.js'
 import { redactSecrets } from './secrets.js'
 import { writeConfigAtomic } from './configStore.js'
 import { sanitizeConfig, validateConfig } from './configSchema.js'
@@ -453,6 +454,9 @@ class MiningBot {
       this.connectTimer = null
       this.status = 'online'
       this.online = true
+      this._connErrStreak = 0
+      this._netDown = false
+      this._netDownLogged = false
       this.reconnectAttempts = 0
       this.nextReconnectAt = null
       this.lastDisconnectReason = ''
@@ -498,7 +502,7 @@ class MiningBot {
       if (bot !== this.bot) return
       if (isNoisyPacketMessage(errText(error))) return
       if (isPacketParseError(error)) return
-      this.resetFlowConnection(bot, `bot error: ${errText(error)}`)
+      this.handleBotError(bot, error)
     })
 
     bot.on('end', (reason) => {
@@ -561,6 +565,70 @@ class MiningBot {
 
   // Invalidate the old session before teardown: pending actions must never
   // send commands to the new connection. Only this path schedules reconnect.
+  // Lỗi bot error: phân biệt lỗi lúc CHƯA spawn (thường là mạng/đường truyền
+  // chết — AggregateError/ECONNREFUSED...) với lỗi giữa phiên. lúc connecting
+  // thì không spam "error-reconnect" mức error mỗi attempt: log lần 1 và mỗi
+  // lần thứ 5, phần còn lại im lặng (reconnect vẫn được 'end' handler lên lịch).
+  handleBotError (bot, error) {
+    if (!this.online && this.status === 'connecting') {
+      this._connErrStreak = (this._connErrStreak ?? 0) + 1
+      if (this._connErrStreak === 1 || this._connErrStreak % 5 === 0) {
+        this.log(`connect-error: ${errText(error)} (chưa spawn — có thể do đường truyền; attempt #${this._connErrStreak})`, 'warn')
+      }
+      // Watchdog: thường 'end' sẽ nổ ngay sau error và tự lên lịch reconnect.
+      // Nếu 2.5s sau socket đã chết mà reconnectTimer vẫn trống -> tự hẹn
+      // (scheduleReconnect có guard chống hẹn trùng).
+      const watchdog = setTimeout(() => {
+        if (this._connErrWatchdog === watchdog) this._connErrWatchdog = null
+        if (this.manuallyStopped || this.bot !== bot || this.status !== 'connecting') return
+        if (bot._client?.ended && !this.reconnectTimer) this.scheduleReconnect()
+      }, 2500)
+      if (watchdog.unref) watchdog.unref()
+      if (this._connErrWatchdog) clearTimeout(this._connErrWatchdog)
+      this._connErrWatchdog = watchdog
+      return
+    }
+    this.resetFlowConnection(bot, `bot error: ${errText(error)}`, 'error-reconnect')
+  }
+
+  // Probe đường truyền TRƯỚC khi reconnect: mạng WiFi chết thì connect() chỉ
+  // tổn thời gian và spawn log error. down thì im lặng (log 1 lần) và hẹn lại.
+  async reconnectWithProbe () {
+    if (this.manuallyStopped) return
+    const server = this.servers[this.currentServerIndex]
+    const timeoutMs = Math.max(500, numberConfig(this.reconnectConfig?.probeTimeoutMs, 4000))
+    const probe = this._probe ?? ((host, port) => probeHost(host, port, timeoutMs))
+    let up = true
+    if (server) {
+      try {
+        up = await probe(server.host, server.port)
+      } catch {
+        up = false
+      }
+    }
+    if (this.manuallyStopped) return
+    if (!up) {
+      this._netDown = true
+      if (!this._netDownLogged) {
+        this._netDownLogged = true
+        this.log('đường truyền down — tạm dừng attempt, sẽ tự kết nối lại khi mạng hồi', 'warn')
+      }
+      this.scheduleReconnect()
+      return
+    }
+    if (this._netDown) {
+      this._netDown = false
+      this._netDownLogged = false
+      this.log('đường truyền hồi phục — kết nối lại')
+    }
+    try {
+      this.connect()
+    } catch (error) {
+      this.log(`reconnect failed: ${errText(error)}`, 'error')
+      this.scheduleReconnect()
+    }
+  }
+
   resetFlowConnection (bot, reason, step = 'error-reconnect') {
     if (!bot || bot !== this.bot || this.manuallyStopped || this.deathReconnectPending) return
     this.deathReconnectPending = true
@@ -1823,12 +1891,7 @@ class MiningBot {
       this.reconnectTimer = null
       this.nextReconnectAt = null
       if (this.manuallyStopped) return
-      try {
-        this.connect()
-      } catch (error) {
-        this.log(`reconnect failed: ${errText(error)}`, 'error')
-        this.scheduleReconnect()
-      }
+      void this.reconnectWithProbe()
     }, delay)
   }
 
