@@ -611,7 +611,7 @@ class MiningBot {
       this._netDown = true
       if (!this._netDownLogged) {
         this._netDownLogged = true
-        this.log('đường truyền down — tạm dừng attempt, sẽ tự kết nối lại khi mạng hồi', 'warn')
+        this.log('không connect được server (đường truyền down hoặc server/chrome chưa sống) — tạm dừng attempt, sẽ tự kết nối lại khi hồi phục', 'warn')
       }
       this.scheduleReconnect()
       return
@@ -1875,11 +1875,10 @@ class MiningBot {
     }
 
     this.reconnectAttempts += 1
-    const baseDelay = Math.max(1000, numberConfig(this.reconnectConfig.delayMs, 15000))
-    const maxDelay = Math.max(baseDelay, numberConfig(this.reconnectConfig.maxDelayMs, 300000))
-    const jitter = Math.max(0, numberConfig(this.reconnectConfig.jitterMs, 5000))
-    const backoffDelay = Math.min(baseDelay * 2 ** (this.reconnectAttempts - 1), maxDelay)
-    const delay = Math.max(Math.round(backoffDelay + Math.random() * jitter), (this.deathBackoffUntil || 0) - Date.now())
+    // Delay cố định, KHÔNG backoff tăng dần theo thời gian — mặc định 3s.
+    const baseDelay = Math.max(500, numberConfig(this.reconnectConfig.delayMs, 3000))
+    const jitter = Math.max(0, numberConfig(this.reconnectConfig.jitterMs, 0))
+    const delay = Math.max(Math.round(baseDelay + Math.random() * jitter), (this.deathBackoffUntil || 0) - Date.now())
     this.totalReconnects = (this.totalReconnects || 0) + 1
 
     this.status = 'reconnecting'

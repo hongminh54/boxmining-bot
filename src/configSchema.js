@@ -77,7 +77,7 @@ export function validateConfig (cfg) {
   for (const section of ['reconnect', 'recovery', 'velocity', 'daily', 'balCheck', 'discord']) {
     if (cfg[section]?.enabled !== undefined && typeof cfg[section].enabled !== 'boolean') problems.push(`${section}.enabled must be boolean`)
   }
-  for (const key of ['delayMs', 'maxDelayMs', 'jitterMs', 'maxAttempts', 'connectTimeoutMs', 'probeTimeoutMs']) {
+  for (const key of ['delayMs', 'jitterMs', 'maxAttempts', 'connectTimeoutMs', 'probeTimeoutMs']) {
     const value = cfg.reconnect?.[key]
     if (value !== undefined && (!Number.isFinite(Number(value)) || Number(value) < 0)) problems.push(`reconnect.${key} must be finite and >= 0`)
   }

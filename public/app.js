@@ -363,7 +363,7 @@ function renderConfig (config) {
   $('allowParkour').value = String(config.flow?.allowParkour !== false)
   $('autoCheckAura').value = String(config.flow?.autoCheckAura !== false)
   $('reconnectToggle').value = String(config.reconnect?.enabled !== false)
-  $('reconnectDelay').value = config.reconnect?.delayMs ?? 15000
+  $('reconnectDelay').value = config.reconnect?.delayMs ?? 3000
   $('balToggle').value = String(config.balCheck?.enabled === true)
   $('balCmd').value = config.balCheck?.command ?? '/bal'
   $('balNoGain').value = config.balCheck?.noGainAlertAfter ?? 5
