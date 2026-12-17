@@ -74,8 +74,16 @@ export function validateConfig (cfg) {
     problems.push('daily.slot must be 0..53')
   }
   const dc = cfg.discord ?? {}
-  for (const section of ['reconnect', 'recovery', 'velocity', 'daily', 'balCheck', 'discord']) {
+  for (const section of ['reconnect', 'recovery', 'velocity', 'daily', 'balCheck', 'autoReset', 'discord']) {
     if (cfg[section]?.enabled !== undefined && typeof cfg[section].enabled !== 'boolean') problems.push(`${section}.enabled must be boolean`)
+  }
+  for (const key of ['kickThreshold', 'windowMin', 'stableMin', 'softResetMax', 'softResetWindowMin', 'minExitIntervalMin']) {
+    const value = cfg.autoReset?.[key]
+    if (value !== undefined && (!Number.isFinite(Number(value)) || Number(value) < 0)) problems.push(`autoReset.${key} must be finite and >= 0`)
+  }
+  const ladder = cfg.autoReset?.cooldownMin
+  if (ladder !== undefined && (!Array.isArray(ladder) || !ladder.length || ladder.some(v => !Number.isFinite(Number(v)) || Number(v) <= 0))) {
+    problems.push('autoReset.cooldownMin must be a non-empty array of positive numbers')
   }
   for (const key of ['delayMs', 'jitterMs', 'maxAttempts', 'connectTimeoutMs', 'probeTimeoutMs']) {
     const value = cfg.reconnect?.[key]

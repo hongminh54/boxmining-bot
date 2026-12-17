@@ -9,6 +9,7 @@ import { setProcessGuardLogger } from './processGuard.js'
 import { enableAura } from './aura.js'
 import { parseBalance, BalanceTracker } from './balanceCheck.js'
 import { probeHost } from './netProbe.js'
+import { AutoResetGuard } from './autoReset.js'
 import { redactSecrets } from './secrets.js'
 import { writeConfigAtomic } from './configStore.js'
 import { sanitizeConfig, validateConfig } from './configSchema.js'
@@ -171,7 +172,10 @@ function effectiveFlow (accountFlow, globalFlow) {
 }
 
 class MiningBot {
-  constructor ({ manager, index, username, password, auth, servers, serverVersion, flow, accountFlow, recovery, velocity, reconnect, daily, balCheck }) {
+  constructor ({ manager, index, username, password, auth, servers, serverVersion, flow, accountFlow, recovery, velocity, reconnect, daily, balCheck, autoReset, autoResetStateFile, processExit }) {
+    this.autoResetConfig = autoReset || {}
+    this.autoReset = new AutoResetGuard({ config: this.autoResetConfig, stateFile: autoResetStateFile || null })
+    this.processExit = processExit || ((code) => process.exit(code))
     this.manager = manager
     this.index = index
     this.username = username
@@ -462,6 +466,7 @@ class MiningBot {
       this.lastDisconnectReason = ''
       this.lastError = ''
       this.consecutiveFailures = 0
+      this.autoReset?.noteSpawn()
       this.log('spawned')
       if (fixPhysicsCollisionPrecision(bot)) {
         this.log(`physics collision precision adjusted (playerHalfWidth=${bot.physics.playerHalfWidth})`)
@@ -496,6 +501,7 @@ class MiningBot {
       this.lastError = this.lastDisconnectReason
       this.consecutiveFailures++
       this.log(`kicked: ${this.lastDisconnectReason}`, 'warn')
+      this.handleAutoResetCycle(`kicked: ${this.lastDisconnectReason}`)
     })
 
     bot.on('error', (error) => {
@@ -663,6 +669,9 @@ class MiningBot {
     try { bot.pathfinder?.stop() } catch {}
     try { bot.clearControlStates() } catch {}
     this.log(`${step}: ${reason}; ngắt kết nối và chạy lại toàn bộ flow sau reconnect`, step === 'death-reconnect' ? 'warn' : 'error')
+    // Chỉ error-reconnect mới tính vào kick-loop circuit breaker; death đã có
+    // backoff riêng (deathBackoffUntil 3 lần/10 phút).
+    if (step === 'error-reconnect') this.handleAutoResetCycle(reason)
 
     // teardown gỡ listener end, vì vậy chủ động lên lịch reconnect đúng một lần.
     // Không dùng stop(): stop đánh dấu dừng thủ công và chặn reconnect.
@@ -1894,6 +1903,24 @@ class MiningBot {
     }, delay)
   }
 
+  // Kick-loop circuit breaker: ghi nhận 1 chu kỳ lỗi (kick / error-reconnect).
+  // Cooldown leo thang dùng lại deathBackoffUntil (scheduleReconnect đã tôn
+  // trọng); đủ escalation thì tự reset process OS (exit 42) — supervisor bat
+  // sẽ tự mở lại.
+  handleAutoResetCycle (reason) {
+    const action = this.autoReset?.noteCycle(reason)
+    if (!action) return
+    if (action.action === 'cooldown') {
+      const until = Date.now() + action.ms
+      if (until > (this.deathBackoffUntil || 0)) this.deathBackoffUntil = until
+      this.log(`auto-reset: kick-loop level ${action.level} — tạm dừng ${Math.round(action.ms / 60000)} phút trước khi thử lại`, 'error')
+      return
+    }
+    this.log('auto-reset: vượt ngưỡng kick-loop — RESET PROCESS (exit 42), supervisor sẽ tự mở lại', 'error')
+    this.autoReset.markProcessReset()
+    this.processExit(42)
+  }
+
   toggleVelocity (enabled) {
     this.velocityEnabled = enabled
     try {
@@ -1917,6 +1944,7 @@ export class MiningManager extends EventEmitter {
     this.config.reconnect ??= {}
     this.config.daily ??= {}
     this.config.balCheck ??= {}
+    this.config.autoReset ??= {}
     this.config.discord ??= {}
     this.bots = new Map()
     this.logs = []
@@ -2084,7 +2112,9 @@ export class MiningManager extends EventEmitter {
         velocity: this.config.velocity,
         reconnect: this.config.reconnect,
         daily: this.config.daily,
-        balCheck: this.config.balCheck
+        balCheck: this.config.balCheck,
+        autoReset: this.config.autoReset,
+        autoResetStateFile: path.join(this.rootDir, 'logs', 'auto-reset-state.json')
       })
       this.bots.set(index, bot)
     } else {
@@ -2098,6 +2128,8 @@ export class MiningManager extends EventEmitter {
       bot.reconnectConfig = this.config.reconnect
       bot.daily = this.config.daily
       bot.balCheckConfig = this.config.balCheck ?? {}
+      bot.autoResetConfig = this.config.autoReset ?? {}
+      if (bot.autoReset) bot.autoReset.config = { ...bot.autoResetConfig }
     }
     return bot
   }
@@ -2115,6 +2147,7 @@ export class MiningManager extends EventEmitter {
     this.config.reconnect ??= {}
     this.config.daily ??= {}
     this.config.balCheck ??= {}
+    this.config.autoReset ??= {}
     this.config.discord ??= {}
     for (const bot of this.bots.values()) {
       const account = this.config.accounts?.[bot.index - 1]
@@ -2126,6 +2159,8 @@ export class MiningManager extends EventEmitter {
       bot.reconnectConfig = this.config.reconnect
       bot.daily = this.config.daily
       bot.balCheckConfig = this.config.balCheck ?? {}
+      bot.autoResetConfig = this.config.autoReset ?? {}
+      if (bot.autoReset) bot.autoReset.config = { ...bot.autoResetConfig }
     }
     this.log('system', `configuration reloaded (pitch=${this.config.flow?.lookDownPitch}, target=${JSON.stringify(this.config.flow?.targetPosition)})`)
     // Discord đọc config live nên chỉ cần restart khi bật/tắt

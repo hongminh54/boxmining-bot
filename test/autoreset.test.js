@@ -149,3 +149,43 @@ test('enabled=false luôn trả null', () => {
   const g = new AutoResetGuard({ config: { ...BASE, enabled: false }, now: c.now })
   for (let i = 0; i < 50; i++) assert.equal(g.noteCycle('kick'), null)
 })
+// ---- Wiring: MiningBot.handleAutoResetCycle + schema ----
+
+import { MiningBot } from '../src/botManager.js'
+import { validateConfig } from '../src/configSchema.js'
+
+function botFixture (overrides = {}) {
+  const logs = []
+  const exits = []
+  const stateFile = tempStateFile()
+  const instance = Object.assign(Object.create(MiningBot.prototype), {
+    deathBackoffUntil: 0,
+    autoReset: new AutoResetGuard({ config: BASE, now: () => Date.now(), stateFile }),
+    processExit: (code) => exits.push(code),
+    log (message, level = 'info') { logs.push({ message, level }) },
+    ...overrides
+  })
+  return { instance, logs, exits, stateFile }
+}
+
+test('handleAutoResetCycle: 4 cycle đầu → đặt deathBackoffUntil ≥ now+2 phút, log error', () => {
+  const f = botFixture()
+  const before = Date.now()
+  for (let i = 0; i < 4; i++) f.instance.handleAutoResetCycle('kicked: test')
+  assert.ok(f.instance.deathBackoffUntil >= before + 2 * 60_000)
+  assert.ok(f.logs.some(l => l.level === 'error' && /auto-reset/i.test(l.message)))
+  assert.deepEqual(f.exits, [], 'chưa được exit process')
+})
+
+test('handleAutoResetCycle: escalation thứ 3 → processExit(42) + ghi state file', () => {
+  const f = botFixture()
+  for (let i = 0; i < 12; i++) f.instance.handleAutoResetCycle('kicked: test')
+  assert.deepEqual(f.exits, [42])
+  assert.ok(fs.existsSync(f.stateFile), 'phải ghi state file chống crash-loop')
+})
+
+test('validateConfig từ chối autoReset.enabled không phải boolean và kickThreshold âm', () => {
+  const problems = validateConfig({ autoReset: { enabled: 'yes', kickThreshold: -1 } })
+  assert.ok(problems.some(p => p.includes('autoReset.enabled')))
+  assert.ok(problems.some(p => p.includes('autoReset.kickThreshold')))
+})
