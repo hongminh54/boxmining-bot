@@ -107,4 +107,12 @@ export class AutoResetGuard {
     this.escalations = []
     this.lastCycleAt = 0
   }
+
+  /** Apply config mới (dashboard sửa giữa chừng) mà không mất bộ đếm đang có. */
+  reconfigure (config) {
+    this.config = { ...DEFAULTS, ...(config ?? {}) }
+    if (!Array.isArray(this.config.cooldownMin) || !this.config.cooldownMin.length) {
+      this.config.cooldownMin = DEFAULTS.cooldownMin
+    }
+  }
 }

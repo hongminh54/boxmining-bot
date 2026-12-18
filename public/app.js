@@ -364,6 +364,9 @@ function renderConfig (config) {
   $('autoCheckAura').value = String(config.flow?.autoCheckAura !== false)
   $('reconnectToggle').value = String(config.reconnect?.enabled !== false)
   $('reconnectDelay').value = config.reconnect?.delayMs ?? 3000
+  $('autoResetToggle').value = String(config.autoReset?.enabled !== false)
+  $('autoResetKickThreshold').value = config.autoReset?.kickThreshold ?? 4
+  $('autoResetWindowMin').value = config.autoReset?.windowMin ?? 10
   $('balToggle').value = String(config.balCheck?.enabled === true)
   $('balCmd').value = config.balCheck?.command ?? '/bal'
   $('balNoGain').value = config.balCheck?.noGainAlertAfter ?? 5
@@ -495,6 +498,11 @@ function currentConfigPayload () {
     reconnect: {
       enabled: $('reconnectToggle').value === 'true',
       delayMs: Number($('reconnectDelay').value)
+    },
+    autoReset: {
+      enabled: $('autoResetToggle').value === 'true',
+      kickThreshold: Number($('autoResetKickThreshold').value) || 4,
+      windowMin: Number($('autoResetWindowMin').value) || 10
     },
     balCheck: {
       enabled: $('balToggle').value === 'true',

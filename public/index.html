@@ -170,6 +170,21 @@
             Chờ kết nối lại (ms)
             <input id="reconnectDelay" type="number" min="5000">
           </label>
+          <label title="Tự cắt vòng lặp kick/error-reconnect: cooldown leo thang rồi reset process khi cần">
+            Auto-reset (chống kick-loop)
+            <select id="autoResetToggle">
+              <option value="true">Bật</option>
+              <option value="false">Tắt</option>
+            </select>
+          </label>
+          <label title="Số lần kick/lỗi kết nối trong cửa sổ thời gian để kích hoạt auto-reset">
+            Auto-reset: ngưỡng kick
+            <input id="autoResetKickThreshold" type="number" min="1">
+          </label>
+          <label title="Cửa sổ thời gian đếm số lần kick (phút)">
+            Auto-reset: cửa sổ (phút)
+            <input id="autoResetWindowMin" type="number" min="1">
+          </label>
           <label title="Gửi /bal định kỳ khi đang autoclick để phát hiện bot kẹt (không kiếm được tiền)">
             Kiểm tra số dư (/bal)
             <select id="balToggle">

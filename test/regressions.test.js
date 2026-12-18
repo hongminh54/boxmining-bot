@@ -199,3 +199,17 @@ test('login credentials are redacted in outbound chat and client config', () => 
   assert.ok(!JSON.stringify(result).includes('private'))
   assert.equal(result.accounts[0].password, '***')
 })
+
+test('saveConfig merges autoReset section without dropping other autoReset keys', () => {
+  const manager = Object.assign(Object.create(MiningManager.prototype), {
+    config: {
+      servers: [{ host: 'example', port: 25565 }],
+      accounts: [{ username: 'a', password: 'p' }],
+      autoReset: { enabled: true, kickThreshold: 4, windowMin: 10, cooldownMin: [2, 5, 15], softResetMax: 3 }
+    }, bots: new Map(), log () {}, getState () { return this.config }
+  })
+  manager.saveConfig({ autoReset: { kickThreshold: 6 } })
+  assert.equal(manager.config.autoReset.kickThreshold, 6)
+  assert.equal(manager.config.autoReset.windowMin, 10, 'key không gửi lên phải giữ nguyên')
+  assert.deepEqual(manager.config.autoReset.cooldownMin, [2, 5, 15], 'cooldownMin array không được mất khi save phần khác')
+})
