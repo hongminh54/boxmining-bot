@@ -7,7 +7,7 @@ import { createSecrets, encryptConfigSecrets, decryptConfigSecrets } from '../sr
 import { writeConfigAtomic } from '../src/configStore.js'
 import { MiningManager } from '../src/botManager.js'
 
-const SECRET_PASSWORD = '***REDACTED***'
+const SECRET_PASSWORD = 'test-secret-123'
 
 function tempDir () {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'boxmining-crypto-'))

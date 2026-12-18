@@ -575,5 +575,9 @@
 /node_modules/.pnpm/vec3@0.1.10/node_modules/vec3/
 /node_modules/.pnpm/xxhash-wasm@0.4.2/node_modules/xxhash-wasm/
 config.json
+config - Copy.json
 logs
 .secrets/
+.codegraph/
+.idea/
+docs/

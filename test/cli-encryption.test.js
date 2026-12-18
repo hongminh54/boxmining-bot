@@ -19,8 +19,8 @@ function runCli (args, cwd, env = {}) {
 function encryptedFixture (dir) {
   const config = {
     servers: [{ host: 'mc.test', port: 25565 }],
-    accounts: [{ username: 'a', password: '***REDACTED***', auth: 'offline' }],
-    flow: { loginCommands: ['/login ***REDACTED***'] },
+    accounts: [{ username: 'a', password: 'test-secret-123', auth: 'offline' }],
+    flow: { loginCommands: ['/login test-secret-123'] },
     discord: { enabled: true, webhookUrl: 'https://discord.com/api/webhooks/1/x', botToken: '', channelId: '' },
     dashboard: { port: 3999 }
   }
@@ -41,13 +41,13 @@ test('cli config set works on encrypted config and keeps disk encrypted', () => 
     })
     assert.equal(result.status, 0, `cli phải exit 0, stderr: ${result.stderr}`)
     const disk = fs.readFileSync(path.join(dir, 'config.json'), 'utf8')
-    assert.ok(!disk.includes('***REDACTED***'), 'disk không được lộ plaintext password')
+    assert.ok(!disk.includes('test-secret-123'), 'disk không được lộ plaintext password')
     assert.ok(!disk.includes('discord.com/api/webhooks'), 'webhookUrl vẫn phải ciphertext')
     assert.ok(disk.includes('"commandDelayMs": 3000'), 'giá trị mới phải được ghi')
     // Password sau khi ghi vẫn giải mã được
     const secrets = createSecrets(path.join(dir, '.secrets', 'config.key'))
     const parsed = JSON.parse(disk)
-    assert.equal(secrets.decrypt(parsed.accounts[0].password), '***REDACTED***')
+    assert.equal(secrets.decrypt(parsed.accounts[0].password), 'test-secret-123')
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
