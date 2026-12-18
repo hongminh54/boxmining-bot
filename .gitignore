@@ -576,3 +576,4 @@
 /node_modules/.pnpm/xxhash-wasm@0.4.2/node_modules/xxhash-wasm/
 config.json
 logs
+.secrets/

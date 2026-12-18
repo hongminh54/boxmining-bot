@@ -12,6 +12,7 @@ import { probeHost } from './netProbe.js'
 import { AutoResetGuard } from './autoReset.js'
 import { redactSecrets } from './secrets.js'
 import { writeConfigAtomic } from './configStore.js'
+import { createSecrets, encryptConfigSecrets, decryptConfigSecrets } from './configCrypto.js'
 import { sanitizeConfig, validateConfig } from './configSchema.js'
 
 const { pathfinder, Movements, goals } = pathfinderPkg
@@ -2003,13 +2004,29 @@ export class MiningManager extends EventEmitter {
   }
 
   readConfig () {
+    let parsed
     try {
       const raw = fs.readFileSync(this.configPath, 'utf8').replace(/^\uFEFF/, '')
-      return JSON.parse(raw)
+      parsed = JSON.parse(raw)
     } catch (error) {
       console.error(`[config] failed to read: ${errText(error)}`)
       return {}
     }
+    // Giải mã secrets in-memory; ciphertext còn đó mà thiếu key thì fail rõ ràng
+    // thay vì chạy với config rỗng.
+    return decryptConfigSecrets(parsed, this.secrets())
+  }
+
+  secrets () {
+    // Manager in-memory (test/embed, không có configPath): không có gì để mã hóa.
+    if (!this.configPath) return null
+    this._secrets ??= createSecrets(path.join(path.dirname(this.configPath), '.secrets', 'config.key'))
+    return this._secrets
+  }
+
+  encryptForDisk (cfg) {
+    const secrets = this.secrets()
+    return secrets ? encryptConfigSecrets(cfg, secrets) : cfg
   }
 
   log (name, message, level = 'info') {
@@ -2293,7 +2310,7 @@ export class MiningManager extends EventEmitter {
   }
 
   persistConfig () {
-    writeConfigAtomic(this.configPath, this.config)
+    writeConfigAtomic(this.configPath, this.encryptForDisk(this.config))
   }
 
   persistTargetPosition (index, pos) {
@@ -2458,7 +2475,7 @@ export class MiningManager extends EventEmitter {
     if (problems.length) throw new Error(`Invalid config: ${problems.join('; ')}`)
 
     const previousDiscord = JSON.stringify(this.config.discord ?? {})
-    writeConfigAtomic(this.configPath, next)
+    writeConfigAtomic(this.configPath, this.encryptForDisk(next))
     this.reconcileAccounts(next)
     this.config = next
     // Push new references to live bots
