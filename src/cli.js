@@ -4,6 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { writeConfigAtomic } from './configStore.js'
 import { sanitizeConfig, validateConfig } from './configSchema.js'
+import { createSecrets, encryptConfigSecrets, decryptConfigSecrets } from './configCrypto.js'
 import {
   getConfigPath,
   isSensitiveConfigPath,
@@ -14,7 +15,8 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT_DIR = path.join(__dirname, '..')
-const CONFIG_PATH = path.join(ROOT_DIR, 'config.json')
+// Cho phép trỏ sang config khác (test/tooling); mặc định là config của repo.
+const CONFIG_PATH = process.env.BOXMINING_CONFIG ? path.resolve(process.env.BOXMINING_CONFIG) : path.join(ROOT_DIR, 'config.json')
 
 const HELP = `BoxMining Bot - điều khiển bằng lệnh (không cần mở web)
 
@@ -304,8 +306,11 @@ async function configSet (client, pathText, rawValue) {
   if (!pathText) throw new Error('Thiếu đường dẫn: config set <path> <value>')
   if (rawValue === undefined) throw new Error('Thiếu giá trị: config set <path> <value>')
 
+  // Config trên đĩa có thể đã mã hóa: giải mã ra plaintext để set/validate,
+  // rồi mã hóa lại trước khi ghi — CLI không được phá bất biến này.
+  const secrets = createSecrets(path.join(path.dirname(CONFIG_PATH), '.secrets', 'config.key'))
   const originalText = fs.readFileSync(CONFIG_PATH, 'utf8').replace(/^\uFEFF/, '')
-  const current = JSON.parse(originalText)
+  const current = decryptConfigSecrets(JSON.parse(originalText), secrets)
   const next = JSON.parse(JSON.stringify(current))
   const value = parseConfigValue(rawValue)
 
@@ -316,7 +321,7 @@ async function configSet (client, pathText, rawValue) {
     throw new Error(`Config không hợp lệ, không ghi:\n  - ${problems.join('\n  - ')}`)
   }
 
-  writeConfigAtomic(CONFIG_PATH, next)
+  writeConfigAtomic(CONFIG_PATH, encryptConfigSecrets(next, secrets))
 
   let live = false
   try {
