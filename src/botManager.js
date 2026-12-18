@@ -495,14 +495,7 @@ class MiningBot {
 
     bot.on('death', () => this.handleFarmDeath(bot))
 
-    bot.on('kicked', (reason) => {
-      this.status = 'kicked'
-      this.lastDisconnectReason = formatReason(reason)
-      this.lastError = this.lastDisconnectReason
-      this.consecutiveFailures++
-      this.log(`kicked: ${this.lastDisconnectReason}`, 'warn')
-      this.handleAutoResetCycle(`kicked: ${this.lastDisconnectReason}`)
-    })
+    bot.on('kicked', (reason) => this.onKicked(reason))
 
     bot.on('error', (error) => {
       if (bot !== this.bot) return
@@ -1907,6 +1900,18 @@ class MiningBot {
   // Cooldown leo thang dùng lại deathBackoffUntil (scheduleReconnect đã tôn
   // trọng); đủ escalation thì tự reset process OS (exit 42) — supervisor bat
   // sẽ tự mở lại.
+  // Kick = server sống nhưng từ chối tài khoản (anti-bot, quá thời gian đăng
+  // nhập, ...). KHÔNG được tính vào consecutiveFailures: bộ đếm đó chỉ dành cho
+  // lỗi mức kết nối (không spawn được) — trước đây kick vẫn xoay server và kéo
+  // bot sang mạng khác nơi tài khoản không tồn tại (kietym kẹt minepink 17/12).
+  onKicked (reason) {
+    this.status = 'kicked'
+    this.lastDisconnectReason = formatReason(reason)
+    this.lastError = this.lastDisconnectReason
+    this.log(`kicked: ${this.lastDisconnectReason}`, 'warn')
+    this.handleAutoResetCycle(`kicked: ${this.lastDisconnectReason}`)
+  }
+
   handleAutoResetCycle (reason) {
     const action = this.autoReset?.noteCycle(reason)
     if (!action) return

@@ -161,3 +161,45 @@ test('probe uses configured timeout and real host by default', async () => {
   await f.instance.reconnectWithProbe()
   assert.deepEqual(f.connects, [])
 })
+// ---- Fallback rotation: kick không được tính vào xoay server (18/12/2026) ----
+
+function rotationFixture (overrides = {}) {
+  return Object.assign(Object.create(MiningBot.prototype), {
+    manuallyStopped: false,
+    reconnectConfig: { enabled: true },
+    consecutiveFailures: 0,
+    currentServerIndex: 0,
+    servers: [{ host: 'a.test', port: 25565 }, { host: 'b.test', port: 25565 }],
+    status: 'online',
+    lastDisconnectReason: '',
+    reconnectTimer: null,
+    reconnectAttempts: 0,
+    deathBackoffUntil: 0,
+    manager: { emit () {} },
+    autoReset: { noteCycle () { return null } },
+    log () {}, emitState () {},
+    ...overrides
+  })
+}
+
+test('kick does not count toward server rotation', () => {
+  const cycles = []
+  const instance = rotationFixture({
+    autoReset: { noteCycle: (reason) => { cycles.push(reason); return null } }
+  })
+  instance.onKicked('quá thời gian chờ đăng nhập')
+  assert.equal(instance.consecutiveFailures, 0, 'kick không được tính vào bộ đếm xoay server')
+  assert.equal(instance.status, 'kicked')
+  assert.equal(instance.lastDisconnectReason, 'quá thời gian chờ đăng nhập')
+  assert.equal(cycles.length, 1, 'kick vẫn phải được AutoResetGuard ghi nhận')
+})
+
+test('connect failures still rotate server after 5 consecutive', () => {
+  const instance = rotationFixture({
+    consecutiveFailures: 5,
+    lastDisconnectReason: 'connection reset by peer'
+  })
+  instance.scheduleReconnect()
+  clearTimeout(instance.reconnectTimer)
+  assert.equal(instance.currentServerIndex, 1, '5 lỗi kết nối liên tiếp phải xoay server')
+})
