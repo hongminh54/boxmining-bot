@@ -117,6 +117,7 @@ groupSettings('.config-panel', [
   ['Khu farm & công cụ', 'Cấu hình chung, áp dụng cho tài khoản không có tùy chỉnh riêng.', ['autoMineCmd', 'warpSlot', 'hotbarSlot', 'requiredTool', 'allowParkour']],
   ['Vị trí & hướng nhìn', 'Tọa độ chân bot tại vị trí farm. Pitch tính bằng radian.', ['targetX', 'targetY', 'targetZ', 'lookPitch']],
   ['Tự kết nối lại', 'Khi action lỗi, bot ngắt kết nối và chạy lại flow nếu tùy chọn này được bật.', ['reconnectToggle', 'reconnectDelay', 'commandDelay']],
+  ['Auto-reset (chống kick-loop)', 'Quá nhiều kick/lỗi trong cửa sổ thời gian thì cooldown leo thang và reset process khi cần.', ['autoResetToggle', 'autoResetKickThreshold', 'autoResetWindowMin']],
   ['Kiểm tra số dư', 'Gửi lệnh /bal định kỳ khi đang autoclick để phát hiện bot kẹt (tiền không tăng).', ['balToggle', 'balCmd', 'balNoGain', 'balRecover']]
 ])
 groupSettings('.discord-panel', [
