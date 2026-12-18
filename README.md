@@ -1,90 +1,99 @@
 # BoxMining Bot
 
-Nhóm bot Minecraft tự động farm (boxmining) viết bằng [Node.js](https://nodejs.org) + [mineflayer](https://github.com/PrismarineJS/mineflayer). Bot tự đăng nhập, chạy flow farm theo cấu hình, tự khôi phục khi lỗi và cảnh báo qua Discord — tất cả trong **một process duy nhất**, có dashboard web điều khiển.
+Nhóm bot Minecraft tự động farm (boxmining) chạy trên [Node.js](https://nodejs.org) và [mineflayer](https://github.com/PrismarineJS/mineflayer). Hệ thống tự đăng nhập, thực hiện flow farm theo cấu hình, tự phục hồi khi gặp lỗi và cảnh báo qua Discord. Toàn bộ hoạt động trong một process duy nhất, kèm dashboard web để theo dõi và điều khiển.
+
+Dự án được phát triển phục vụ mục đích **học tập và nghiên cứu** về tự động hóa protocol Minecraft, cơ chế reconnect và resilience engineering.
+
+## Tính năng chính
+
+- **Đa bot song song** — nhiều tài khoản chạy đồng thời; mỗi tài khoản có thể override riêng (khu warp, tọa độ, dung sai xác minh).
+- **Flow farm đầy đủ** — đăng nhập, vào warp bằng GUI, pathfinding tới tọa độ mục tiêu, bật autoclick, kiểm tra aura, nhận quà daily.
+- **Kiểm tra số dư** — định kỳ chạy `/bal`, phát hiện tài khoản kẹt (tiền không tăng) và tự động recovery; cảnh báo qua Discord.
+- **Tự phục hồi 3 tầng** — kết nối lại có probe đường truyền; circuit-breaker chống kick-loop với cooldown leo thang; reset process có supervisor tự khởi động lại, không cần can thiệp thủ công.
+- **Fallback xoay server** — tự chuyển sang server kế tiếp khi lỗi ở mức kết nối; sự kiện kick từ server không kích hoạt xoay.
+- **Discord integration** — webhook cảnh báo (kick, ban, lỗi) và slash command điều khiển bot từ xa.
+- **Dashboard web** — theo dõi trạng thái realtime, gửi lệnh Minecraft, chỉnh cấu hình trực tiếp trên giao diện.
+- **CLI điều khiển** — xem trạng thái, start/stop bot, sửa cấu hình từ dòng lệnh.
+- **Mã hóa cấu hình** — mật khẩu, webhook và token được mã hóa AES-256-GCM trong `config.json`; giải mã trong bộ nhớ khi chạy.
 
 ## Cách thức hoạt động
 
 ```
 config.json ──► MiningManager ──► MiningBot #1..N (mineflayer)
                     │                    │
-              Dashboard (HTTP+SSE)   Flow farm: login → warp →
-                    │                move → autoclick → recovery
+              Dashboard web        Flow farm: login → warp →
+              (HTTP + SSE)         di chuyển → autoclick → recovery
+                    │
               start-bot*.bat
-              (supervisor: tự mở lại
-               process khi auto-reset)
+              supervisor: tự khởi động lại
+              process khi auto-reset (exit 42)
 ```
 
-- **Một process** chạy đồng thời dashboard web, các bot và Discord notifier (`node src/server.js`).
-- **Flow farm**: bot join server → chạy lệnh `/boxmining` → vào warp khu farm → đi tới tọa độ mục tiêu → bật `/autoclick` → theo dõi và tự recovery khi chết/kẹt/mất tiền.
-- **Tự phục hồi 3 tầng**: reconnect với probe đường truyền → cooldown leo thang khi kick-loop (AutoResetGuard) → reset process (exit 42) để supervisor bat tự mở lại, không cần can thiệp tay.
-- **Dashboard realtime** qua SSE: theo dõi trạng thái từng bot, gửi lệnh Minecraft, chỉnh cấu hình từ web.
+Một process (`node src/server.js`) đảm nhiệm đồng thời dashboard, các bot và Discord notifier. File bat chỉ đóng vai trò supervisor: khởi động process và tự mở lại khi process chủ động yêu cầu reset (exit code 42) — các trường hợp dừng bình thường không kích hoạt vòng lặp khởi động lại.
 
-## Tính năng
+Chu kỳ phục hồi của mỗi bot:
 
-- 🤖 Nhiều bot chạy song song, mỗi tài khoản có override riêng (warp, tọa độ, dung sai verify...)
-- ⛏️ Flow boxmining đầy đủ: warp GUI, pathfinding, look-down, parkour, check aura (Hư Vô Luân), nhận quà daily
-- 💰 Kiểm tra số dư `/bal` định kỳ — cảnh báo Discord khi tiền không tăng, tự recovery
-- 🔌 Reconnect chủ động: probe TCP trước khi connect lại, delay cố định, không backoff tăng dần
-- 🛡️ Auto-reset chống kick-loop: đếm chu kỳ lỗi, cooldown 2'→5'→15', reset process + supervisor tự khởi động lại
-- 🔁 Fallback xoay server khi lỗi kết nối (kick **không** tính vào xoay)
-- 💬 Discord webhook: alert kick/ban/abort + slash command điều khiển bot
-- 🔐 Mã hóa AES-256-GCM cho mật khẩu/webhook/token trong `config.json` (key ở `.secrets/config.key`, không commit)
-- 🖥️ Dashboard web: tổng quan, tài khoản, console, cấu hình, Discord
-- ⌨️ CLI điều khiển từ xa: `start-bot.bat status / start 1 / stop all / config set ...`
-- ✅ 119 unit test (`node --test`)
+1. **Reconnect** — probe TCP tới server trước khi connect lại, delay cố định, tránh spam khi đường truyền down.
+2. **Auto-reset** — đếm chu kỳ kick/lỗi trong cửa sổ thời gian; đủ ngưỡng thì tạm dừng theo bậc (2 → 5 → 15 phút); lặp lại nhiều lần thì reset process.
+3. **Supervisor** — bat phát hiện exit code 42 và tự khởi động lại process (tối đa 5 lần/phiên để chống crash-loop).
 
-## Bắt đầu nhanh
+## Cách sử dụng
 
-Yêu cầu: **Node.js 22+**, **pnpm**, tài khoản Minecraft offline-mode trên server luckyvn.
+### Yêu cầu
+
+- Node.js 22 trở lên, pnpm
+- Server Minecraft cho phép kết nối bot (offline-mode hoặc đã whitelist)
+
+### Cài đặt và khởi chạy
 
 ```bat
-:: 1. Cài dependencies
 pnpm install
-
-:: 2. Tạo config.json (xem phần Cấu hình bên dưới)
-
-:: 3. Chạy daemon (mặc định 2 bot) + dashboard
 start-bot - 3.bat
-
-:: Dashboard: http://127.0.0.1:3000
 ```
 
-Các lệnh hay dùng (mở cửa sổ khác):
+Dashboard mặc định tại `http://127.0.0.1:3000`.
+
+### Cấu hình
+
+Toàn bộ cấu hình nằm trong `config.json` (không commit vào git):
+
+| Section | Mô tả |
+|---|---|
+| `servers` | Danh sách server; fallback xoay vòng khi lỗi kết nối |
+| `accounts` | Tài khoản và flow override riêng theo tài khoản |
+| `flow` | Lệnh farm, tọa độ mặc định, độ trễ từng bước |
+| `reconnect` | Tự kết nối lại, timeout, delay |
+| `autoReset` | Ngưỡng kick-loop, cooldown leo thang, reset process |
+| `balCheck` | Kiểm tra số dư định kỳ |
+| `discord` | Webhook URL và slash command |
+
+### Lệnh thông dụng
 
 ```bat
-start-bot.bat status            :: trạng thái bot
-start-bot.bat start 1           :: start bot #1
+start-bot.bat status            :: trạng thái hệ thống
+start-bot.bat start 1           :: khởi động bot số 1
 start-bot.bat stop all          :: dừng tất cả
-start-bot.bat flow 1            :: chạy lại flow
-start-bot.bat config set flow.moveTimeoutMs 90000
+start-bot.bat flow 1            :: chạy lại flow của bot số 1
+start-bot.bat config set <đường-dẫn> <giá-trị>
 start-bot.bat logs -f           :: theo dõi log
 ```
 
-## Cấu hình
-
-Toàn bộ nằm trong `config.json` (không commit — chứa thông tin nhạy cảm):
-
-| Section | Ý nghĩa |
-|---|---|
-| `servers` | Danh sách server MC (fallback xoay vòng khi lỗi kết nối) |
-| `accounts` | Tài khoản + flow override riêng (warpSlot, tọa độ, tolerance) |
-| `flow` | Lệnh farm, tọa độ mặc định, delay các bước |
-| `reconnect` | Bật/tắt tự kết nối lại, timeout, delay |
-| `autoReset` | Ngưỡng kick-loop, cooldown leo thang, reset process |
-| `balCheck` | Kiểm tra số dư `/bal` |
-| `discord` | Webhook URL + slash command |
-
-Các giá trị nhạy cảm (`password`, `webhookUrl`, `botToken`, lệnh `/login`) được **tự động mã hóa** khi ghi qua dashboard/CLI và giải mã trong RAM khi bot chạy. File key `.secrets/config.key` được tạo lần đầu — **hãy backup riêng**, mất key thì phải nhập lại các giá trị bí mật.
-
-## Phát triển
+### Kiểm thử
 
 ```bash
-node --test        # chạy toàn bộ test suite
+node --test
 ```
 
-Cấu trúc chính: `src/botManager.js` (bot + manager), `src/server.js` (dashboard API), `public/` (giao diện web), `src/autoReset.js` (circuit-breaker), `src/configCrypto.js` (mã hóa config).
+## Lưu ý khi sử dụng
 
-## Lưu ý
+- `config.json` chứa thông tin nhạy cảm và **không được commit**. Các giá trị bí mật (mật khẩu, webhook, token) được mã hóa tự động khi ghi qua dashboard hoặc CLI.
+- File key `.secrets/config.key` được tạo lần đầu khi mã hóa. **Sao lưu riêng file này** — mất key sẽ không khôi phục được các giá trị đã mã hóa và phải nhập lại thủ công.
+- Chỉ sử dụng trên các server cho phép bot. Việc vi phạm quy định server có thể dẫn đến khóa tài khoản.
+- Khi sửa `config.json` trực tiếp, không chỉnh sửa một phần chuỗi đã mã hóa (`enc:v1:...`); hệ thống từ chối khởi động nếu giá trị không giải mã được.
+- Các thay đổi sửa tay trong `config.json` có hiệu lực sau khi bấm "Đọc lại" trên dashboard hoặc chạy `config reload`.
 
-- Chỉ dành cho server cho phép bot (offline-mode, whitelisted). Dùng có trách nhiệm.
-- Các file `start-bot*.bat` là supervisor: chỉ tự khởi động lại khi process exit với code 42 (auto-reset), dừng bình thường các trường hợp khác.
+## Giấy phép
+
+Phát hành theo [Giấy phép MIT](LICENSE).
+
+Dự án chỉ dành cho mục đích học tập và nghiên cứu. Tác giả không chịu trách nhiệm cho việc sử dụng sai mục đích hoặc các hậu quả phát sinh khi vi phạm quy định của máy chủ Minecraft bên thứ ba.
